@@ -1,0 +1,495 @@
+# -*- coding: utf-8 -*-
+"""MCL 启动器 - 游戏版本安装与启动命令构建"""
+import json
+import logging
+import os
+import re
+from pathlib import Path
+
+from . import net, paths
+
+log = logging.getLogger("mcl.install")
+
+OS_NAME = "windows"
+ARCH = "x86_64"
+BMCL = "https://bmclapi2.bangbang93.com"
+
+
+# ---------------------------------------------------------------- 版本 JSON
+def local_version_path(vid: str) -> Path:
+    return paths.versions_dir() / vid / f"{vid}.json"
+
+
+def get_version_json(entry: dict) -> dict:
+    """下载/读取版本 JSON(从清单 url)。本地版本(如已改名/整合包)直接返回内置 json。"""
+    if entry.get("json"):
+        return entry["json"]
+    vid = entry.get("id", "")
+    url = entry.get("url", "")
+    dest = local_version_path(vid)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = net.get_json(url, timeout=30)
+        with open(dest, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        return data
+    except Exception as e:  # noqa: BLE001
+        if dest.exists():
+            with open(dest, "r", encoding="utf-8") as f:
+                return json.load(f)
+        raise
+
+
+def version_jar_path(vid: str) -> Path:
+    return paths.versions_dir() / vid / f"{vid}.jar"
+
+
+def java_major(vj: dict) -> int:
+    return int((vj.get("javaVersion") or {}).get("majorVersion", 8) or 8)
+
+
+def version_type_str(vj: dict) -> str:
+    t = vj.get("type", "release")
+    return {"release": "release", "snapshot": "snapshot",
+            "old_alpha": "old_alpha", "old_beta": "old_beta"}.get(t, t)
+
+
+def guess_java(vid: str) -> int:
+    """按版本号估算所需 Java 主版本(列表展示用，启动时以真实 javaVersion 为准)。"""
+    v = (vid or "").lower()
+    if v.startswith("26") or v.startswith("27") or v.startswith("28") or v.startswith("29"):
+        return 25
+    if (v.startswith("1.20.5") or v.startswith("1.20.6") or v.startswith("1.20.7")
+            or v.startswith("1.20.8") or v.startswith("1.20.9") or v.startswith("1.21")
+            or v.startswith("24w") or v.startswith("25w") or v.startswith("26w")):
+        return 21
+    if v.startswith("1.17") or v.startswith("1.18") or v.startswith("1.19") or v.startswith("1.20") or v.startswith("23w"):
+        return 17
+    return 8
+
+
+# ---------------------------------------------------------------- 规则判断
+def _match_os(rule: dict) -> bool:
+    os_rule = rule.get("os")
+    if not os_rule:
+        return True
+    name = os_rule.get("name")
+    if name and name != OS_NAME:
+        return False
+    arch = os_rule.get("arch")
+    if arch:
+        if arch == "x86":
+            return False
+        if arch != ARCH:
+            return False
+    ver = os_rule.get("version")
+    if ver and os_rule.get("name") == "osx":
+        import platform
+        try:
+            if not re.search(ver, platform.mac_ver()[0]):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+    return True
+
+
+def _match_features(rule: dict) -> bool:
+    feats = rule.get("features")
+    if not feats:
+        return True
+    # 这些特性(演示用户等)在我们环境中均为 false
+    return not any(v for v in feats.values())
+
+
+def rule_allows(rules) -> bool:
+    if not rules:
+        return True
+    allow = False
+    for r in rules:
+        matched = _match_os(r) and _match_features(r)
+        if r.get("action") == "allow":
+            if matched:
+                allow = True
+        else:  # deny
+            if matched:
+                return False
+    return allow
+
+
+# ---------------------------------------------------------------- 库文件
+def lib_path(lib: dict) -> str:
+    art = (lib.get("downloads") or {}).get("artifact") or {}
+    if art.get("path"):
+        return art["path"]
+    # 从 name 推导 group/artifact/version
+    name = lib.get("name", "")
+    parts = name.split(":")
+    if len(parts) >= 3:
+        group = parts[0].replace(".", "/")
+        artifact, ver = parts[1], parts[2]
+        ext = "jar"
+        cls = parts[3] if len(parts) > 3 else ""
+        fname = f"{artifact}-{ver}" + (f"-{cls}" if cls else "") + f".{ext}"
+        return f"{group}/{artifact}/{ver}/{fname}"
+    return name.replace(".", "/") + ".jar"
+
+
+def lib_artifact(lib: dict) -> dict:
+    return (lib.get("downloads") or {}).get("artifact") or {}
+
+
+def lib_download_info(lib: dict):
+    art = lib_artifact(lib)
+    if art:
+        return art.get("url"), art.get("sha1"), lib_path(lib)
+    # 老版本库：只有顶层 url，按 name 推导路径
+    url = lib.get("url")
+    if url:
+        p = lib_path(lib)
+        return url.rstrip("/") + "/" + p.rsplit("/", 1)[-1], None, p
+    return None, None, None
+
+
+def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=None) -> Path:
+    url, sha1, rel = lib_download_info(lib)
+    if not url:
+        return None
+    dest = paths.libraries_dir() / rel
+    if dest.exists():
+        if sha1 and net.sha1_of(dest).lower() != sha1.lower():
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+        else:
+            return dest
+    # 主站失败时回退 BMCLAPI 镜像(按路径拼)
+    urls = [url]
+    urls.append(BMCL + "/libraries/" + rel.replace("\\", "/"))
+    last = None
+    for u in urls:
+        try:
+            return net.download(u, dest, sha1=sha1, progress=progress)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log.warning("库下载失败 %s -> %s", u, e)
+    raise last
+
+
+def ensure_client_jar(vj: dict, progress=None) -> Path:
+    vid = vj.get("id", "")
+    dest = version_jar_path(vid)
+    dl = (vj.get("downloads") or {}).get("client") or {}
+    url = dl.get("url")
+    sha1 = dl.get("sha1")
+    if dest.exists():
+        if sha1 and net.sha1_of(dest).lower() == sha1.lower():
+            return dest
+    urls = [url] if url else []
+    urls.append(BMCL + f"/version/{vid}/client")
+    last = None
+    for u in urls:
+        try:
+            return net.download(u, dest, sha1=sha1, progress=progress)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log.warning("客户端下载失败 %s -> %s", u, e)
+    raise last
+
+
+# ---------------------------------------------------------------- 资源文件
+def ensure_assets(vj: dict, progress=None) -> str:
+    """下载资源索引与缺失资源。返回索引 id。资源并发下载以加速。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    ai = vj.get("assetIndex") or {}
+    index_id = ai.get("id", "legacy")
+    index_path = paths.assets_dir() / "indexes" / f"{index_id}.json"
+    if not index_path.exists():
+        net.download(ai.get("url"), index_path, sha1=ai.get("sha1"))
+    with open(index_path, "r", encoding="utf-8") as f:
+        index = json.load(f)
+    objects = index.get("objects", {})
+    if index_id in ("legacy", "pre-1.6"):
+        # 老版本：按路径平铺到 assets/<index_id>/<path>
+        dest_root = paths.assets_dir() / index_id
+        missing = []
+        for path, info in objects.items():
+            dest = dest_root / path
+            if not dest.exists() or (info.get("hash") and net.sha1_of(dest).lower() != info["hash"].lower()):
+                missing.append((path, info, dest))
+        total = len(missing)
+        for i, (path, info, dest) in enumerate(missing):
+            if progress:
+                progress(f"资源 {i + 1}/{total}: {path}", i, total)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            net.download(_object_url(info.get("hash"), info.get("url")), dest, sha1=info.get("hash"))
+        return index_id
+    # 新版本：hash 存储
+    dest_root = paths.assets_dir() / "objects"
+    missing = []
+    for path, info in objects.items():
+        h = info.get("hash")
+        if not h:
+            continue
+        dest = dest_root / h[:2] / h
+        if not dest.exists() or dest.stat().st_size == 0:
+            missing.append((path, info, dest))
+    total = len(missing)
+    if progress and total:
+        progress(f"准备下载 {total} 个游戏资源（并发下载中，网络慢会久一些）", 0, total)
+
+    def _dl_one(item):
+        path, info, dest = item
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # 官方源失败自动切换 BMCLAPI 镜像，提高弱网环境成功率
+        urls = [_object_url(info.get("hash"), info.get("url")), _object_url(info.get("hash"), None, mirror=True)]
+        last = None
+        for u in urls:
+            try:
+                net.download(u, dest, sha1=info.get("hash"), retries=2)
+                return path
+            except Exception as e:  # noqa: BLE001
+                last = e
+                log.warning("资源下载失败，尝试镜像 %s: %s", u, e)
+        raise last
+
+    done = 0
+    errs = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futures = [ex.submit(_dl_one, it) for it in missing]
+        for fu in futures:
+            try:
+                fu.result()
+                done += 1
+                if progress:
+                    progress(f"资源 {done}/{total}", done, total)
+            except Exception as e:  # noqa: BLE001
+                errs.append(str(e))
+    if errs:
+        raise RuntimeError(f"{len(errs)} 个资源下载失败: {errs[0]}")
+    return index_id
+
+
+def _object_url(hash_, url=None, mirror=False):
+    if url and not mirror:
+        return url
+    if mirror:
+        return f"https://bmclapi2.bangbang93.com/resources/{hash_}"
+    return f"https://resources.download.minecraft.net/{hash_[:2]}/{hash_}"
+
+
+# ---------------------------------------------------------------- Natives
+def ensure_natives(vj: dict, progress=None) -> Path:
+    vid = vj.get("id", "")
+    ndir = paths.natives_dir(vid)
+    ndir.mkdir(parents=True, exist_ok=True)
+    marker = ndir / ".mcl_done"
+    if marker.exists():
+        return ndir
+    count = 0
+    for lib in vj.get("libraries", []):
+        natives = lib.get("natives") or {}
+        cls = natives.get("windows")
+        if not cls:
+            continue
+        cls = cls.replace("${arch}", "x86_64")
+        classifiers = (lib.get("downloads") or {}).get("classifiers") or {}
+        art = classifiers.get(cls)
+        if not art:
+            continue
+        rel = lib_path(lib)
+        base, fname = rel.rsplit("/", 1)
+        nfname = fname.replace(".jar", f"-{cls}.jar")
+        dest = paths.libraries_dir() / f"{base}/{nfname}"
+        if not dest.exists():
+            net.download(art.get("url"), dest, sha1=art.get("sha1"))
+        # 解压 dll 等到 natives 目录
+        import zipfile
+        with zipfile.ZipFile(dest) as z:
+            for m in z.infolist():
+                if m.is_dir():
+                    continue
+                name = m.filename
+                if name.startswith("META-INF") or "/" in name:
+                    continue
+                out = ndir / name
+                with z.open(m) as src, open(out, "wb") as dst:
+                    dst.write(src.read())
+        count += 1
+        if progress:
+            progress(f"解压原生库 {count}", count, count)
+    marker.write_text("ok", encoding="utf-8")
+    return ndir
+
+
+# ---------------------------------------------------------------- 完整安装
+def ensure_version(vj: dict, progress=None) -> dict:
+    """确保客户端 jar / 库 / 资源 / natives 就绪。progress(msg, done, total)"""
+
+    def _libs(p):
+        libs = [l for l in vj.get("libraries", []) if rule_allows(l.get("rules"))]
+        total = len(libs)
+        for i, lib in enumerate(libs):
+            if p:
+                p(f"下载游戏库 {i + 1}/{total}", i, total)
+            ensure_library(lib)
+
+    steps = [
+        ("客户端文件", lambda p: ensure_client_jar(vj, lambda d, t: p(f"下载客户端 {d // 1048576}MB/{t // 1048576}MB", d, t))),
+        ("游戏库文件", _libs),
+        ("原生运行库", lambda p: ensure_natives(vj, lambda m, d, t: p(m, d, t))),
+        ("游戏资源", lambda p: ensure_assets(vj, p)),
+    ]
+    total = len(steps)
+    for i, (name, fn) in enumerate(steps):
+        try:
+            fn(progress)
+        except Exception as e:  # noqa: BLE001
+            if name != "游戏资源":
+                raise
+            # 资源是启动必需，下载失败必须中止启动，避免游戏缺文件崩溃
+            raise RuntimeError(
+                f"游戏资源下载失败（网络不稳定）: {e}\n请检查网络后重试，已下载部分会自动续传。"
+            ) from e
+        if progress:
+            progress(f"完成 {name}", i + 1, total)
+    return vj
+
+
+# ---------------------------------------------------------------- 启动命令
+def build_classpath(vj: dict, client_jar: Path) -> str:
+    parts = []
+    for lib in vj.get("libraries", []):
+        if not rule_allows(lib.get("rules")):
+            continue
+        url, sha1, rel = lib_download_info(lib)
+        if not url and not lib_artifact(lib).get("url"):
+            continue
+        p = paths.libraries_dir() / rel
+        if p.exists():
+            parts.append(str(p))
+    parts.append(str(client_jar))
+    return os.pathsep.join(parts)
+
+
+def _replace_tokens(text: str, tok: dict) -> str:
+    out = text
+    for k, v in tok.items():
+        out = out.replace("${" + k + "}", str(v))
+    return out
+
+
+def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
+                  natives_dir: Path, extra_jvm: str = "", game_dir=None,
+                  resolution: str = "", authlib_jar=None, auth_server=None,
+                  ms_client_id: str = "", xuid: str = "") -> list:
+    vid = vj.get("id", "")
+    game_dir = Path(game_dir or paths.game_dir())
+    assets_root = str(paths.assets_dir())
+    client_jar = version_jar_path(vid)
+    # 独立版本（Forge 等）json 的 "jar" 字段可指向原版版本作为客户端 jar 来源
+    if not client_jar.exists() and vj.get("jar"):
+        client_jar = version_jar_path(vj["jar"])
+    classpath = build_classpath(vj, client_jar)
+    idx = (vj.get("assetIndex") or {}).get("id", "legacy")
+    uuid = account.get("uuid", "")
+    if uuid and not re.match(r"^[0-9a-fA-F-]{36}$", uuid) and len(uuid) == 32:
+        from . import config
+        uuid = config.resolve_uuid(uuid)
+    name = account.get("name", "Steve")
+    token = account.get("token", "0")
+    user_type = account.get("type", "offline")
+    utype_map = {"ms": "msa", "mojang": "mojang", "yggdrasil": "mojang", "offline": "legacy"}
+    user_type_out = utype_map.get(user_type, "legacy")
+    session = token if token else "0"
+
+    width = height = ""
+    if resolution:
+        m = re.match(r"(\d+)\s*[xX]\s*(\d+)", resolution)
+        if m:
+            width, height = m.group(1), m.group(2)
+
+    game_assets = assets_root if idx in ("legacy", "pre-1.6") else f"{assets_root}/virtual/{idx}"
+    tok = {
+        "auth_player_name": name,
+        "auth_session": session,
+        "auth_uuid": uuid,
+        "auth_access_token": token,
+        "version_name": vid,
+        "version_type": version_type_str(vj),
+        "game_directory": str(game_dir),
+        "assets_root": assets_root,
+        "game_assets": game_assets,
+        "assets_index_name": idx,
+        "user_properties": "{}",
+        "user_type": user_type_out,
+        "natives_directory": str(natives_dir),
+        "launcher_name": "MCL",
+        "launcher_version": "1.0",
+        "classpath": classpath,
+        "resolution_width": width or "",
+        "resolution_height": height or "",
+        "clientid": ms_client_id,
+        "xuid": xuid,
+    }
+
+    jvm = ["-Xmx{}M".format(memory_mb), "-Xms{}M".format(memory_mb)]
+    if extra_jvm:
+        jvm.extend(extra_jvm.split())
+    if authlib_jar and auth_server:
+        jvm.insert(0, f"-javaagent:{authlib_jar}={auth_server}")
+
+    if "arguments" in vj:
+        for entry in vj["arguments"].get("jvm", []):
+            if isinstance(entry, dict):
+                if not rule_allows(entry.get("rules")):
+                    continue
+                entry = entry.get("value", [])
+            if isinstance(entry, str):
+                entry = [entry]
+            for piece in entry:
+                jvm.append(_replace_tokens(str(piece), tok))
+        game_args = []
+        for entry in vj["arguments"].get("game", []):
+            if isinstance(entry, dict):
+                if not rule_allows(entry.get("rules")):
+                    continue
+                entry = entry.get("value", [])
+            if isinstance(entry, str):
+                entry = [entry]
+            for piece in entry:
+                game_args.append(_replace_tokens(str(piece), tok))
+    else:
+        jvm.append(f"-Djava.library.path={natives_dir}")
+        jvm.append("-cp")
+        jvm.append(classpath)
+        mc_args = vj.get("minecraftArguments", "")
+        game_args = [_replace_tokens(p, tok) for p in mc_args.split(" ") if p]
+
+    # 兜底1：确保 -cp 存在（fabric/quilt 等 json 不自带 -cp 模板时 classpath 会丢）
+    if "-cp" not in jvm:
+        jvm = ["-cp", classpath] + jvm
+    # 兜底2：fabric/quilt 的 -DFabricMcEmu 需要填入原版 classpath（原版库 + 原版 jar），
+    # 否则 KnotClient 找不到原版客户端类
+    for i, a in enumerate(jvm):
+        if "FabricMcEmu=" in a:
+            vparts = []
+            for lib in vj.get("libraries", []):
+                if not rule_allows(lib.get("rules")):
+                    continue
+                _, _, rel = lib_download_info(lib)
+                if not rel:
+                    continue
+                p = paths.libraries_dir() / rel
+                if not p.exists():
+                    continue
+                if ("fabricmc" in p.as_posix()) or ("quiltmc" in p.as_posix()):
+                    continue
+                vparts.append(str(p))
+            vparts.append(str(client_jar))
+            jvm[i] = "-DFabricMcEmu=" + os.pathsep.join(vparts)
+            break
+
+    cmd = [java_exe] + jvm + [vj.get("mainClass", "net.minecraft.client.main.Main")] + game_args
+    return [c for c in cmd if c != ""]
