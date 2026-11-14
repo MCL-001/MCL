@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
-from . import auth, config as mclconfig, content, install, java, launch, manifest as mf, net, paths
+from . import auth, config as mclconfig, content, i18n, install, java, launch, manifest as mf, net, paths
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
 
@@ -30,7 +30,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "123"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "124"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -316,18 +316,19 @@ class SplashScreen:
         self.cfg = cfg
         self._loader_labels = {}
         self._loader_photos = {}
+        i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
         self.top = tk.Toplevel(root)
-        self.top.title(f"MCL 正式版 {MCL_VERSION} · MineCraftLauncher")
+        self.top.title(f"MCL {i18n.t('正式版')} {MCL_VERSION} · MineCraftLauncher")
         self.top.resizable(True, True)
         self.top.minsize(860, 480)
         self.top.configure(bg=PANEL)
         self.top.protocol("WM_DELETE_WINDOW", self._quit_all)
-        self.vid_var = tk.StringVar(value="加载中…")
-        self.ready_var = tk.StringVar(value="正在加载版本清单…")
+        self.vid_var = tk.StringVar(value=i18n.t("加载中…"))
+        self.ready_var = tk.StringVar(value=i18n.t("正在加载版本清单…"))
         acc = cfg.get("account", {})
         self.name_var = tk.StringVar(value=acc.get("name", "Steve"))
         self.acc_var = tk.StringVar(value=self._acc_text())
-        self.mode_var = tk.StringVar(value=ACC_LABEL.get(acc.get("type", "offline"), "离线"))
+        self.mode_var = tk.StringVar(value=i18n.t(ACC_LABEL.get(acc.get("type", "offline"), "离线")))
         self.name_entry = None
         self._build()
         self._center(1080, 700)
@@ -403,6 +404,7 @@ class SplashScreen:
                  fg=FG_DIM, bg=PANEL).pack(pady=(8, 0))
         tk.Label(holder, text="点「启动游戏」即可启动所选版本（已下载的秒开，未下载会自动先下载）",
                  font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(pady=(10, 0))
+        i18n.apply_tree(self.top)
         self._refresh_mode_state()
 
     def _open_mod(self):
@@ -831,6 +833,131 @@ class SplashScreen:
         VersionSettings(self.top, self.app, vid, splash=self)
 
 
+def _system_lang():
+    """猜测系统语言，失败时回落简体中文。"""
+    try:
+        import locale
+        code = locale.getdefaultlocale()[0] or ""
+    except Exception:  # noqa: BLE001
+        code = ""
+    return i18n.normalize(code)
+
+
+class LanguageDialog:
+    """进入后选择界面语言：14 种语言，首次使用弹一次。"""
+
+    def __init__(self, parent, guess=None, force=False):
+        self.result = None
+        self.guess = i18n.normalize(guess or _system_lang())
+        self.force = force
+        self.top = tk.Toplevel(parent)
+        self.top.title("选择语言  Select language")
+        self.top.configure(bg=BG)
+        self.top.resizable(False, False)
+        # 注意：父窗口此时是 withdraw 状态，不能用 transient，否则对话框不显示
+        self.top.protocol("WM_DELETE_WINDOW", self._cancel)
+        self._build()
+        self._center(720, 640)
+        self._show_front()
+
+    def _build(self):
+        head = tk.Frame(self.top, bg=PANEL)
+        head.pack(fill="x")
+        tk.Label(head, text="选择界面语言", font=("Segoe UI", 15, "bold"),
+                 fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(head, text="Select interface language · 之后可在「设置 → 界面语言」随时更改",
+                 font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16, pady=(0, 12))
+        body = tk.Frame(self.top, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+        grid = tk.Frame(body, bg=BG)
+        grid.pack(fill="both", expand=True)
+        for i, (code, native, _english) in enumerate(i18n.LANGUAGES):
+            r, c = divmod(i, 2)
+            grid.columnconfigure(c, weight=1)
+            grid.rowconfigure(r, weight=1)
+            tk.Button(grid, text=native, font=(FONT, 12), bg=PANEL2, fg=FG,
+                      activebackground=ACCENT_DARK, activeforeground="#ffffff",
+                      relief="flat", cursor="hand2", pady=10,
+                      command=lambda k=code: self._choose(k)
+                      ).grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
+        tk.Label(body, text="首次使用需选择一次；直接关闭窗口则使用简体中文。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(anchor="w", pady=(8, 0))
+        foot = tk.Frame(self.top, bg=BG)
+        foot.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(foot, text="取消 / Cancel", command=self._cancel).pack(side="right")
+
+    def _center(self, w, h):
+        try:
+            sw, sh = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+            x, y = (sw - w) // 2, max(0, (sh - h) // 2 - 30)
+            self.top.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _show_front(self):
+        """强制把对话框显示到最前（父窗口处于隐藏状态时也能显示）。"""
+        try:
+            self.top.update_idletasks()
+            self.top.deiconify()
+            self.top.lift()
+            self.top.attributes("-topmost", True)
+            self.top.after(400, self._drop_topmost)
+            self.top.focus_force()
+        except tk.TclError:
+            pass
+        try:
+            self.top.grab_set()
+        except tk.TclError:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.top.attributes("-topmost", False)
+        except tk.TclError:
+            pass
+
+    def _choose(self, code):
+        self.result = i18n.normalize(code)
+        try:
+            self.top.grab_release()
+        except tk.TclError:
+            pass
+        self.top.destroy()
+
+    def _cancel(self):
+        self.result = self.guess
+        try:
+            self.top.grab_release()
+        except tk.TclError:
+            pass
+        self.top.destroy()
+
+    def show(self):
+        try:
+            self.top.wait_window()
+        except tk.TclError:
+            pass
+        return self.result or self.guess
+
+
+def ask_language(root, cfg, force=False):
+    """读取/选择界面语言并写入配置。已配置过则直接返回（force=True 强制弹框）。"""
+    saved = cfg.get("language")
+    if saved and not force:
+        i18n.set_lang(saved)
+        return i18n.current()
+    try:
+        root.update_idletasks()
+    except tk.TclError:
+        pass
+    dlg = LanguageDialog(root, guess=saved or _system_lang(), force=force)
+    code = dlg.show()
+    cfg.set("language", code)
+    cfg.save()
+    i18n.set_lang(code)
+    return code
+
+
 def start_with_splash(root, cfg):
     """创建主窗口(先隐藏) + 启动界面，返回主应用实例(附带 app.splash)"""
     app = MCLApp(root, cfg)
@@ -911,7 +1038,8 @@ class MCLApp:
         self._loader_labels = {}
         self.instances = cfg.get("instances", [])
 
-        self.root.title(f"MCL 正式版 {MCL_VERSION} · MineCraftLauncher 启动器")
+        i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
+        self.root.title(f"MCL {i18n.t('正式版')} {MCL_VERSION} · MineCraftLauncher")
         self.root.geometry("1080x700")
         self.root.minsize(980, 640)
         self.root.configure(bg=BG)
@@ -919,6 +1047,7 @@ class MCLApp:
         self._build_top()
         self._build_tabs()
         self._build_statusbar()
+        i18n.apply_tree(self.root)
         self.root.bind_all("<MouseWheel>", self._on_wheel_anywhere, add="+")
         self._load_manifest_async()
         self.update_account_bar()
@@ -1785,6 +1914,19 @@ class MCLApp:
         canvas.bind("<MouseWheel>", self._settings_wheel)
 
         frm.pack(fill="both", expand=True, padx=18, pady=14)
+        # 界面语言
+        lfl = tk.LabelFrame(frm, text="界面语言", bg=BG, fg=ACCENT)
+        lfl.pack(fill="x", pady=(0, 12))
+        lrow = tk.Frame(lfl, bg=BG)
+        lrow.pack(fill="x", pady=2)
+        self.lang_var = tk.StringVar(value=i18n.label())
+        self.lang_box = ttk.Combobox(lrow, textvariable=self.lang_var, state="readonly",
+                                     width=24, font=(FONT, 10),
+                                     values=[native for _, native, _ in i18n.LANGUAGES])
+        self.lang_box.pack(side="left")
+        self.lang_box.bind("<<ComboboxSelected>>", self._lang_changed)
+        tk.Label(lrow, text="共 14 种语言，切换后重启 MCL 完整生效",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
         # JDK
         lf = tk.LabelFrame(frm, text="Java / JDK 管理（存放于 MCL\\JDK\\JDK8~25）", bg=BG, fg=ACCENT)
         lf.pack(fill="x", pady=(0, 12))
@@ -3067,6 +3209,20 @@ class MCLApp:
         self.mem_btn.config(text=f"内存: {fmt_mb(mem)}" + ("(自动)" if self.cfg.get("memoryAuto", True) else ""))
 
     # ================================================================ 设置
+    def _lang_changed(self, _e=None):
+        """设置页切换界面语言：写入配置，重启后完整生效。"""
+        want = self.lang_var.get()
+        code = next((c for c, n, _x in i18n.LANGUAGES if n == want), i18n.DEFAULT_LANG)
+        i18n.set_lang(code)
+        self.cfg.set("language", code)
+        self.cfg.save()
+        self.set_status(f"界面语言：{i18n.label()}")
+        messagebox.showinfo(
+            "Language / 界面语言",
+            f"已选择：{i18n.label()}\n\n重启 MCL 后界面文案完整生效。",
+            parent=self._visible_parent(),
+        )
+
     def _settings_wheel(self, e):
         d = getattr(e, "delta", 0)
         if not d:

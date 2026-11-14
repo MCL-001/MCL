@@ -184,6 +184,9 @@ def run_gui() -> int:
 
     root.report_callback_exception = _exc_cb
 
+    # 进入后先确认界面语言（首次运行弹框选择 14 种语言之一，之后自动读取配置）
+    ui.ask_language(root, cfg)
+
     if not cfg.get("firstRunDone"):
         from . import java
 
