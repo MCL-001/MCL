@@ -114,6 +114,8 @@ def download_jdk(ver: int, progress=None) -> Path:
             raise RuntimeError(f"JDK{ver} 压缩包两次下载均校验失败")
 
     try:
+        if progress:
+            progress(f"正在解压 JDK{ver}…（文件较多，请稍候）", None, None)
         net.extract_zip(zip_path, dest_home, strip_top=True)
     except Exception as e:  # noqa: BLE001
         log.exception("JDK%s 解压失败", ver)

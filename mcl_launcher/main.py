@@ -21,6 +21,7 @@ def main(argv=None) -> int:
     parser.add_argument("--selftest", action="store_true", help="运行自检并退出")
     parser.add_argument("--smoke", action="store_true", help="无头界面冒烟测试并退出")
     parser.add_argument("--iconcheck", action="store_true", help="验证图标解码链路并退出")
+    parser.add_argument("--updatecheck", action="store_true", help="查询 GitHub 新版本并打印结果")
     parser.add_argument("--root", default=None, help="覆盖应用根目录(测试用)")
     args = parser.parse_args(argv)
 
@@ -40,7 +41,32 @@ def main(argv=None) -> int:
         return _smoke()
     if args.iconcheck:
         return _iconcheck()
+    if args.updatecheck:
+        return _updatecheck()
     return run_gui()
+
+
+def _updatecheck() -> int:
+    """打印 GitHub 上比当前版本新的 Release（含预览版），用于诊断更新提示。"""
+    from . import update
+    from .ui import MCL_VERSION
+
+    print("当前版本:", MCL_VERSION)
+    try:
+        rels = update.fetch_releases()
+    except Exception as e:  # noqa: BLE001
+        print("获取 Release 列表失败:", e)
+        return 1
+    for r in rels:
+        print("  tag=%s prerelease=%s draft=%s name=%s"
+              % (r.get("tag_name"), r.get("prerelease"), r.get("draft"), r.get("name")))
+    info = update.check_update(MCL_VERSION)
+    if info:
+        print("发现新版本:", info.get("tag"), "预览版" if info.get("prerelease") else "正式版")
+        print("下载地址:", info.get("download_url"))
+    else:
+        print("没有比当前版本更新的 Release")
+    return 0
 
 
 def _iconcheck() -> int:

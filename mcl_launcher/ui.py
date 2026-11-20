@@ -8,6 +8,7 @@ import queue
 import shutil
 import threading
 import time
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
@@ -30,7 +31,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "124"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "125"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -84,26 +85,72 @@ def fmt_mb(mb):
 
 
 # ================================================================ 进度对话框
+def human_size(n):
+    """字节数转可读大小，用于进度条右侧的 已下载/总大小 显示。"""
+    try:
+        v = float(n)
+    except (TypeError, ValueError):
+        return "0 B"
+    if v < 1024:
+        return f"{int(v)} B"
+    for unit in ("KB", "MB", "GB"):
+        v /= 1024.0
+        if v < 1024 or unit == "GB":
+            return f"{v:.1f} {unit}"
+    return f"{v:.1f} GB"
+
+
 class ProgressDialog:
-    def __init__(self, parent, title="请稍候", message="正在处理…", can_cancel=True):
+    def __init__(self, parent, title="请稍候", message="正在处理…", can_cancel=True,
+                 overall=False):
         self.top = tk.Toplevel(parent)
         self.top.title(title)
         self.top.resizable(False, False)
-        self.top.transient(parent)
+        # 父窗口处于隐藏状态（例如启动页阶段）时不能用 transient，否则本窗口也不显示
+        try:
+            if parent.winfo_ismapped():
+                self.top.transient(parent)
+        except tk.TclError:
+            pass
         self.top.grab_set()
         self.cancelled = False
         self._cancel_lock = threading.Lock()
+        self._indet = False
         frame = ttk.Frame(self.top, padding=16)
         frame.pack(fill="both", expand=True)
         self.msg = tk.StringVar(value=message)
-        tk.Label(frame, textvariable=self.msg, wraplength=420, justify="left",
+        tk.Label(frame, textvariable=self.msg, wraplength=430, justify="left",
                  font=(FONT, 10), fg=FG, bg=BG).pack(anchor="w")
-        self.bar = ttk.Progressbar(frame, length=420, mode="determinate", maximum=100)
-        self.bar.pack(pady=(10, 0))
+        self.bar = ttk.Progressbar(frame, length=440, mode="determinate", maximum=100)
+        self.bar.pack(pady=(10, 0), fill="x")
+        self.pct_var = tk.StringVar(value="")
+        tk.Label(frame, textvariable=self.pct_var, font=(FONT, 9), fg=FG_DIM,
+                 bg=BG, anchor="e").pack(fill="x")
+        self.bar_all = None
+        self.overall_var = None
+        if overall:
+            self.overall_var = tk.StringVar(value="总进度")
+            tk.Label(frame, textvariable=self.overall_var, font=(FONT, 9), fg=ACCENT,
+                     bg=BG, anchor="w").pack(fill="x", pady=(8, 0))
+            self.bar_all = ttk.Progressbar(frame, length=440, mode="determinate", maximum=100)
+            self.bar_all.pack(pady=(4, 0), fill="x")
         btn = ttk.Button(frame, text="取消", command=self._cancel)
         if can_cancel:
             btn.pack(pady=(8, 0), anchor="e")
         self._center(parent)
+        self._show_front()
+
+    def _show_front(self):
+        """强制把进度框提到最前，避免父窗口隐藏时窗口不出现。"""
+        try:
+            self.top.update_idletasks()
+            self.top.deiconify()
+            self.top.lift()
+            self.top.attributes("-topmost", True)
+            self.top.after(400, lambda: self._safe(
+                lambda: self.top.attributes("-topmost", False)))
+        except tk.TclError:
+            pass
 
     def _center(self, parent):
         self.top.update_idletasks()
@@ -122,17 +169,43 @@ class ProgressDialog:
             return self.cancelled
 
     def set_text(self, text):
-        self.top.after(0, lambda: self.msg.set(text))
+        self.top.after(0, lambda: self._safe(lambda: self.msg.set(text)))
+
+    @staticmethod
+    def _safe(fn):
+        try:
+            fn()
+        except tk.TclError:
+            pass
 
     def set(self, done, total):
         def _do():
             if total in (None, 0):
-                self.bar.config(mode="indeterminate")
-                self.bar.start(12)
+                if not self._indet:
+                    self.bar.config(mode="indeterminate")
+                    self.bar.start(12)
+                    self._indet = True
+                self.pct_var.set("")
                 return
-            pct = min(100.0, done * 100.0 / total) if total else 0
-            self.bar.config(mode="determinate", maximum=100, value=pct)
-        self.top.after(0, _do)
+            if self._indet:
+                self.bar.stop()
+                self._indet = False
+            pct = min(100.0, float(done) * 100.0 / float(total))
+            self.bar.config(mode="determinate", maximum=100)
+            self.bar["value"] = pct
+            self.pct_var.set(f"{pct:.1f}%    {human_size(done)} / {human_size(total)}")
+        self.top.after(0, lambda: self._safe(_do))
+
+    def set_overall(self, pct, text=None):
+        """批量任务的总进度（例如一次装 4 个 JDK）。"""
+        def _do():
+            if self.bar_all is None:
+                return
+            p = min(100.0, max(0.0, float(pct)))
+            self.bar_all["value"] = p
+            if text is not None:
+                self.overall_var.set(f"{text}  {p:.0f}%")
+        self.top.after(0, lambda: self._safe(_do))
 
     def close(self):
         try:
@@ -334,6 +407,11 @@ class SplashScreen:
         self._center(1080, 700)
         self.top.lift()
         self._poll_manifest()
+        # 挂在 root 上而不是启动页：启动页被销毁（进入主界面）后检查仍会完成并弹提示
+        try:
+            self.app.root.after(900, self._check_update_async)
+        except Exception:  # noqa: BLE001
+            self.top.after(900, self._check_update_async)
 
     # ---------------- 布局（PCL 风格：顶部选项栏含「启动」，中间不放大按钮）
     def _build(self):
@@ -515,6 +593,40 @@ class SplashScreen:
                 order[v.get("id", "")] = order.get(v.get("id", ""), 0) + 1
         ranked = sorted(dirs, key=lambda n: (-order.get(n, 0), n))
         return ranked
+
+    def _check_update_async(self):
+        """启动后异步查 GitHub 上的新版本（正式版与预览版都看），有新版本就弹提示框。"""
+        try:
+            host = self.app.root
+        except Exception:  # noqa: BLE001
+            host = self.top
+
+        def work():
+            from . import update
+            return update.check_update(MCL_VERSION)
+
+        q = run_async(work)
+
+        def poll():
+            try:
+                tag, val = q.get_nowait()
+            except queue.Empty:
+                try:
+                    host.after(250, poll)
+                except tk.TclError:
+                    return
+                return
+            if tag == "ok" and val:
+                try:
+                    # 引用挂到 app 上，避免被回收导致窗口关闭
+                    self.app.update_dialog = UpdateDialog(host, val, current=MCL_VERSION)
+                except tk.TclError:
+                    pass
+
+        try:
+            host.after(200, poll)
+        except tk.TclError:
+            pass
 
     def _poll_manifest(self):
         if self.app.manifest_ready:
@@ -940,6 +1052,104 @@ class LanguageDialog:
         return self.result or self.guess
 
 
+class UpdateDialog:
+    """发现新版本时的提示框：显示版本 / 类型（预览版 or 正式版）/ 说明，两个按钮：稍后再说、立即下载。"""
+
+    def __init__(self, parent, info, current=""):
+        self.info = info
+        self.action = "later"
+        self.tag = str(info.get("tag") or info.get("tag_name") or "")
+        kind = "预览版" if info.get("prerelease") else "正式版"
+        self.top = tk.Toplevel(parent)
+        self.top.title(f"发现新版本 {self.tag}")
+        self.top.configure(bg=BG)
+        self.top.resizable(False, False)
+        self.top.protocol("WM_DELETE_WINDOW", self._later)
+        self._build(kind, current)
+        self._center(780, 560)
+        self._show_front()
+
+    def _build(self, kind, current):
+        self.top.rowconfigure(1, weight=1)
+        self.top.columnconfigure(0, weight=1)
+        head = tk.Frame(self.top, bg=PANEL)
+        head.grid(row=0, column=0, sticky="ew")
+        tk.Label(head, text="发现新版本", font=("Segoe UI", 15, "bold"),
+                 fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(head, text=f"{self.tag} · {kind}", font=(FONT, 12, "bold"),
+                 fg=FG, bg=PANEL).pack(anchor="w", padx=16)
+        pub = str(self.info.get("published_at") or "")[:10]
+        tk.Label(head, text=f"当前版本：正式版 {current}    发布时间：{pub}",
+                 font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16, pady=(4, 12))
+        # 底部按钮先占位，避免说明文字过长时把按钮挤出窗口
+        foot = tk.Frame(self.top, bg=BG)
+        foot.grid(row=2, column=0, sticky="ew", padx=14, pady=(6, 14))
+        body = tk.Frame(self.top, bg=BG)
+        body.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 8))
+        txt = self.info.get("body") or "（该版本没有填写更新说明）"
+        if len(txt) > 1200:
+            txt = txt[:1200] + "…"
+        box = scrolledtext.ScrolledText(body, height=13, width=72, bg=PANEL, fg=FG,
+                                        insertbackground=FG, relief="flat",
+                                        font=(FONT, 9), wrap="word")
+        box.pack(fill="both", expand=True)
+        box.insert("1.0", txt)
+        box.configure(state="disabled")
+        tk.Label(foot, text="立即下载会打开浏览器到下载地址", font=(FONT, 9),
+                 fg=FG_DIM, bg=BG).pack(side="left")
+        ttk.Button(foot, text="立即下载", style="Accent.TButton",
+                   command=self._download).pack(side="right")
+        ttk.Button(foot, text="稍后再说", command=self._later).pack(side="right", padx=(0, 8))
+
+    def _center(self, w=0, h=0):
+        try:
+            self.top.update_idletasks()
+            w = w or self.top.winfo_reqwidth()
+            h = h or self.top.winfo_reqheight()
+            sw, sh = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+            w, h = min(w, sw - 80), min(h, sh - 100)
+            x, y = (sw - w) // 2, max(0, (sh - h) // 2 - 30)
+            self.top.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _show_front(self):
+        try:
+            self.top.update_idletasks()
+            self.top.deiconify()
+            self.top.lift()
+            self.top.attributes("-topmost", True)
+            self.top.after(400, self._drop_topmost)
+        except tk.TclError:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.top.attributes("-topmost", False)
+        except tk.TclError:
+            pass
+
+    def _later(self):
+        self.action = "later"
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+    def _download(self):
+        self.action = "download"
+        url = self.info.get("download_url") or self.info.get("html_url") or ""
+        try:
+            if url:
+                webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+
 def ask_language(root, cfg, force=False):
     """读取/选择界面语言并写入配置。已配置过则直接返回（force=True 强制弹框）。"""
     saved = cfg.get("language")
@@ -1083,6 +1293,8 @@ class MCLApp:
                     arrowcolor=FG, padding=3)
         s.configure("TEntry", fieldbackground=PANEL, foreground=FG, insertcolor=FG)
         s.configure("TProgressbar", background=ACCENT, troughcolor=PANEL)
+        s.configure("Vertical.TScrollbar", background=PANEL2, troughcolor=BG,
+                    bordercolor=BG, arrowcolor=FG, relief="flat")
         s.configure("TCheckbutton", background=BG, foreground=FG)
         s.map("TCheckbutton", background=[("active", BG)])
         s.configure("Vertical.TScrollbar", background=PANEL2, troughcolor=PANEL,
@@ -1927,6 +2139,17 @@ class MCLApp:
         self.lang_box.bind("<<ComboboxSelected>>", self._lang_changed)
         tk.Label(lrow, text="共 14 种语言，切换后重启 MCL 完整生效",
                  font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
+        # 版本与更新
+        lfu = tk.LabelFrame(frm, text="版本与更新", bg=BG, fg=ACCENT)
+        lfu.pack(fill="x", pady=(0, 12))
+        urow = tk.Frame(lfu, bg=BG)
+        urow.pack(fill="x", pady=2)
+        tk.Label(urow, text=f"当前版本：正式版 {MCL_VERSION}（构建 {MCL_BUILD}）",
+                 font=(FONT, 10), fg=FG, bg=BG).pack(side="left")
+        self.update_btn = ttk.Button(urow, text="检查更新", command=self.check_update_now)
+        self.update_btn.pack(side="left", padx=(12, 0))
+        tk.Label(lfu, text="启动时自动检查一次；正式版和预览版（Pre-release）都会提示",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(anchor="w")
         # JDK
         lf = tk.LabelFrame(frm, text="Java / JDK 管理（存放于 MCL\\JDK\\JDK8~25）", bg=BG, fg=ACCENT)
         lf.pack(fill="x", pady=(0, 12))
@@ -3136,15 +3359,30 @@ class MCLApp:
                    lambda e: self._download_err(pd, f"JDK{ver} 下载失败", e))
 
     def install_all_jdks(self, then_launch=None):
-        pd = ProgressDialog(self._visible_parent(), "下载全部 JDK", "准备下载 JDK 8/17/21/25…")
         vers = list(java.SUPPORTED_JDK)
+        need = [v for v in vers if not java.is_installed(v)]
+        pd = ProgressDialog(self._visible_parent(), "下载全部 JDK",
+                            "准备下载 JDK 8/17/21/25…", overall=True)
 
         def work():
-            for i, ver in enumerate(vers):
-                if java.is_installed(ver):
-                    continue
-                pd.set_text(f"({i + 1}/{len(vers)}) 正在下载 JDK{ver} …")
-                java.download_jdk(ver, lambda m, d, t: (pd.set_text(m), pd.set(d, t)))
+            n = len(need)
+            if not n:
+                pd.set_text("JDK 8/17/21/25 已全部安装，无需下载。")
+                pd.set(1, 1)
+                pd.set_overall(100, "已完成")
+                return True
+            for i, ver in enumerate(need):
+                pd.set_text(f"({i + 1}/{n}) 正在下载 JDK{ver} …")
+
+                def cb(m, d, t, i=i, ver=ver, n=n):
+                    pd.set_text(m)
+                    pd.set(d, t)
+                    frac = (float(d) / float(t)) if t else 0.0
+                    pd.set_overall(((i + min(1.0, frac)) / n) * 100.0,
+                                   f"总进度：第 {i + 1}/{n} 个（JDK{ver}）")
+
+                java.download_jdk(ver, cb)
+                pd.set_overall(((i + 1) / n) * 100.0, f"总进度：第 {i + 1}/{n} 个（JDK{ver}）已完成")
             return True
 
         q = run_async(work, on_done=lambda _: self._jdk_done(pd, None, then_launch),
@@ -3222,6 +3460,46 @@ class MCLApp:
             f"已选择：{i18n.label()}\n\n重启 MCL 后界面文案完整生效。",
             parent=self._visible_parent(),
         )
+
+    def check_update_now(self):
+        """设置页手动检查更新：有新版（含预览版）弹提示框，否则提示已是最新。"""
+        from . import update
+
+        self.set_status("正在检查更新…")
+        try:
+            self.update_btn.config(state="disabled")
+        except tk.TclError:
+            pass
+
+        def work():
+            return update.check_update(MCL_VERSION)
+
+        def done(info):
+            try:
+                self.update_btn.config(state="normal")
+            except tk.TclError:
+                pass
+            if info:
+                self.set_status(f"发现新版本 {info.get('tag')}")
+                self.update_dialog = UpdateDialog(self.root, info, current=MCL_VERSION)
+            else:
+                self.set_status("已是最新版本")
+                messagebox.showinfo(
+                    "检查更新",
+                    f"当前已是最新版本：正式版 {MCL_VERSION}。",
+                    parent=self._visible_parent(),
+                )
+
+        def fail(err):
+            try:
+                self.update_btn.config(state="normal")
+            except tk.TclError:
+                pass
+            self.set_status("检查更新失败")
+            messagebox.showwarning("检查更新", f"无法获取版本信息：{err}",
+                                   parent=self._visible_parent())
+
+        poll_queue(self.root, run_async(work), done, fail)
 
     def _settings_wheel(self, e):
         d = getattr(e, "delta", 0)
