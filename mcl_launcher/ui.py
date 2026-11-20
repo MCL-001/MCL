@@ -18,6 +18,8 @@ from pathlib import Path
 from . import auth, config as mclconfig, content, i18n, install, java, launch, manifest as mf, net, paths
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
+# 版本列表标题里的加载器短名（OptiFine 是模组，加载器页标注为「OptiFine（模组）」，列表里简写）
+SHORT_LOADER_LABELS = {"optifine": "OptiFine"}
 
 BG = "#16181d"
 PANEL = "#20242c"
@@ -31,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "125"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "126"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -766,12 +768,14 @@ class SplashScreen:
         parsed = content.parse_loader_vid(vid)
         if parsed:
             mc2, lkey, lver = parsed
-            label = self._loader_labels.get(lkey, lkey.capitalize())
+            label = SHORT_LOADER_LABELS.get(lkey) or self._loader_labels.get(lkey, lkey.capitalize())
             title = f"{mc2}-{label}_{lver}" if lver else f"{mc2}-{label}"
 
         row = tk.Frame(self._pick_inner, bg=PANEL2 if self._pick_selected.get() == vid else PANEL)
         row.pack(fill="x", padx=2, pady=2)
-        ph = self._loader_icon_photo(parsed[1]) if parsed else None
+        # 加载器版本用加载器图标；原版按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
+        icon_key = parsed[1] if parsed else content.TYPE_ICONS.get(t, "vanilla")
+        ph = self._loader_icon_photo(icon_key)
         if ph is not None:
             il = tk.Label(row, image=ph, bg=row.cget("bg"))
             il.pack(side="left", padx=(8, 0), pady=4)
