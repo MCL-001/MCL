@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "130"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "132"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -459,7 +459,7 @@ class SplashScreen:
         acc_col.pack(side="left", padx=(12, 0))
         tk.Label(acc_col, textvariable=self.acc_var, font=(FONT, 13, "bold"),
                  fg=ACCENT, bg=PANEL).pack(anchor="w")
-        tk.Label(acc_col, text="当前账号（离线可改名）", font=(FONT, 9),
+        tk.Label(acc_col, text="当前账号", font=(FONT, 9),
                  fg=FG_DIM, bg=PANEL).pack(anchor="w", pady=(2, 0))
         tk.Label(left, text="登录方式：", font=(FONT, 12, "bold"), fg=FG, bg=PANEL).pack(anchor="w")
         mode_cb = ttk.Combobox(left, textvariable=self.mode_var,
@@ -467,11 +467,11 @@ class SplashScreen:
                                state="readonly", width=24, font=(FONT, 10))
         mode_cb.pack(anchor="w", pady=(4, 10))
         mode_cb.bind("<<ComboboxSelected>>", self._on_mode_change)
-        tk.Label(left, text="名字：", font=(FONT, 11), fg=FG, bg=PANEL).pack(anchor="w")
-        self.name_entry = ttk.Entry(left, textvariable=self.name_var, width=28, font=(FONT, 11))
-        self.name_entry.pack(anchor="w", pady=(2, 8))
-        ttk.Button(left, text="登录 / 切换账号…", command=self._open_login).pack(anchor="w")
-        tk.Label(left, text="离线模式才可修改名字；正版需已购买 Minecraft；\nLittleSkin 为第三方登录。",
+        # 随「登录方式」切换而重建的登录区域
+        self.login_box = tk.Frame(left, bg=PANEL)
+        self.login_box.pack(anchor="w", fill="x")
+        self._render_login_box()
+        tk.Label(left, text="离线：填名字按回车直接切换；正版：需已拥有 Minecraft；\nLittleSkin：填姓名和密码登录。",
                  font=(FONT, 9), fg=FG_DIM, bg=PANEL, justify="left").pack(anchor="w", pady=(12, 0))
         # 右列：版本号信息（无单独大按钮）
         right = tk.Frame(main, bg=PANEL)
@@ -549,19 +549,154 @@ class SplashScreen:
         key = self._mode_key()
         acc = self.cfg.get("account", {})
         if key == "offline":
-            self.name_entry.configure(state="normal")
             if acc.get("type") == "offline":
                 self.name_var.set(acc.get("name", "Steve"))
+        elif acc.get("type") == key:
+            self.name_var.set(acc.get("name", "Steve"))
         else:
-            self.name_entry.configure(state="readonly")
-            if acc.get("type") == key:
-                self.name_var.set(acc.get("name", "Steve"))
-            else:
-                self.name_var.set("尚未登录，点下方按钮登录")
+            self.name_var.set("尚未登录")
+        self._render_login_box()
 
     def _on_mode_change(self, _e=None):
         self._refresh_mode_state()
         self.acc_var.set(self._acc_text())
+
+    # ---------------- 登录区域：按登录方式重建
+    def _render_login_box(self):
+        box = self.login_box
+        for w in box.winfo_children():
+            w.destroy()
+        self.name_entry = None
+        self.ygg_server_entry = None
+        self.ygg_user_entry = None
+        self.ygg_pwd_entry = None
+        acc = self.cfg.get("account", {})
+        key = self._mode_key()
+
+        if key == "offline":
+            tk.Label(box, text="名字：", font=(FONT, 11), fg=FG, bg=PANEL).pack(anchor="w")
+            self.name_entry = ttk.Entry(box, textvariable=self.name_var, width=28, font=(FONT, 11))
+            self.name_entry.pack(anchor="w", pady=(2, 2))
+            self.name_entry.bind("<Return>", self._on_name_enter)
+            tk.Label(box, text="输入新名字后按回车，直接切换为该离线账号",
+                     font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(anchor="w", pady=(0, 6))
+            ttk.Button(box, text="切换离线账号", command=self._on_name_enter).pack(anchor="w")
+
+        elif key == "ms":
+            if acc.get("type") == "ms":
+                tk.Label(box, text=f"已登录：{acc.get('name', '')}", font=(FONT, 10),
+                         fg=FG, bg=PANEL).pack(anchor="w", pady=(0, 6))
+            else:
+                tk.Label(box, text="尚未登录微软账号", font=(FONT, 10),
+                         fg=WARN, bg=PANEL).pack(anchor="w", pady=(0, 6))
+            row = tk.Frame(box, bg=PANEL)
+            row.pack(anchor="w")
+            ttk.Button(row, text="购买游戏", command=self._open_store).pack(side="left")
+            ttk.Button(row, text="登录", command=self._do_ms_login).pack(side="left", padx=(10, 0))
+
+        else:
+            tk.Label(box, text="网站：", font=(FONT, 10), fg=FG, bg=PANEL).pack(anchor="w")
+            self.ygg_server_entry = ttk.Entry(box, width=28, font=(FONT, 10))
+            self.ygg_server_entry.insert(0, self.cfg.get("authServer") or "https://littleskin.cn")
+            self.ygg_server_entry.pack(anchor="w", pady=(2, 6))
+            tk.Label(box, text="姓名：", font=(FONT, 10), fg=FG, bg=PANEL).pack(anchor="w")
+            self.ygg_user_entry = ttk.Entry(box, width=28, font=(FONT, 10))
+            self.ygg_user_entry.pack(anchor="w", pady=(2, 6))
+            tk.Label(box, text="密码：", font=(FONT, 10), fg=FG, bg=PANEL).pack(anchor="w")
+            self.ygg_pwd_entry = ttk.Entry(box, width=28, font=(FONT, 10), show="*")
+            self.ygg_pwd_entry.pack(anchor="w", pady=(2, 6))
+            ttk.Button(box, text="登录", command=self._do_ygg_login).pack(anchor="w")
+            if acc.get("type") == "yggdrasil":
+                tk.Label(box, text=f"已登录：{acc.get('name', '')}", font=(FONT, 9),
+                         fg=FG_DIM, bg=PANEL).pack(anchor="w", pady=(6, 0))
+
+    def _on_name_enter(self, _e=None):
+        """离线：输入名字回车即切换账号。"""
+        name = (self.name_var.get() or "").strip()
+        if not name or name == "尚未登录":
+            messagebox.showwarning("名字不能为空", "请输入离线玩家名称。", parent=self.top)
+            if self.name_entry:
+                self.name_entry.focus_set()
+            return "break"
+        self._apply_offline()
+        try:
+            self.app.set_status(f"已切换到离线账号 {name}")
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.top.focus_set()
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _open_store(self):
+        webbrowser.open("https://www.minecraft.net/zh-hans/store/minecraft-java-bedrock-edition-pc")
+
+    def _apply_account(self, acc):
+        self.cfg.set("account", acc)
+        self.cfg.save()
+        self.mode_var.set(ACC_LABEL.get(acc.get("type", "offline"), "离线"))
+        self.name_var.set(acc.get("name", "Steve"))
+        self.acc_var.set(self._acc_text())
+        self._refresh_mode_state()
+        try:
+            self.app.update_account_bar()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.app.set_status(f"已登录：{acc.get('name', '')}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _login_failed(self, pd, e):
+        try:
+            pd.close()
+        except Exception:  # noqa: BLE001
+            pass
+        messagebox.showerror("登录失败", str(e), parent=self.top)
+
+    def _do_ms_login(self):
+        """启动页直接发起微软设备码登录。"""
+        client_id = self.cfg.get("msClientId", "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb")
+        try:
+            dc = auth.ms_device_code(client_id)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("无法连接微软", str(e), parent=self.top)
+            return
+        code = dc.get("user_code", "")
+        try:
+            webbrowser.open("https://microsoft.com/devicelogin")
+        except Exception:  # noqa: BLE001
+            pass
+        pd = ProgressDialog(self.top, "微软登录",
+                            f"浏览器已打开，请输入代码\n{code}\n等待授权中…", can_cancel=True)
+        device_code = dc.get("device_code", "")
+
+        def work():
+            tokens = auth.ms_poll_token(client_id, device_code,
+                                        interval=max(3, int(dc.get("interval", 5))),
+                                        timeout=int(dc.get("expires_in", 900)))
+            account = auth.ms_complete(tokens.get("access_token", ""))
+            account["ms"]["refresh_token"] = tokens.get("refresh_token", "")
+            return account
+
+        q = run_async(work)
+        poll_queue(self.top, q, self._apply_account, lambda e: self._login_failed(pd, e))
+        pd.top.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    def _do_ygg_login(self):
+        server = (self.ygg_server_entry.get() if self.ygg_server_entry else "").strip()
+        user = (self.ygg_user_entry.get() if self.ygg_user_entry else "").strip()
+        pwd = self.ygg_pwd_entry.get() if self.ygg_pwd_entry else ""
+        if not user or not pwd:
+            messagebox.showwarning("缺少信息", "请填写 LittleSkin 的姓名和密码。", parent=self.top)
+            return
+        self.cfg.set("authServer", server or "https://littleskin.cn")
+        self.cfg.save()
+        pd = ProgressDialog(self.top, "登录中", f"正在登录 {server or 'LittleSkin'}…", can_cancel=False)
+        q = run_async(lambda: auth.ygg_authenticate(server, user, pwd))
+        poll_queue(self.top, q, self._apply_account, lambda e: self._login_failed(pd, e))
+        pd.top.protocol("WM_DELETE_WINDOW", lambda: None)
 
     def _apply_offline(self):
         name = (self.name_var.get() or "Steve").strip() or "Steve"
@@ -889,7 +1024,7 @@ class SplashScreen:
                 self._apply_offline()
         else:
             if acc.get("type") != key:
-                messagebox.showinfo("提示", f"请先完成「{self.mode_var.get()}」登录（点「登录 / 切换账号…」）。", parent=self.top)
+                messagebox.showinfo("提示", f"请先在登录区域完成「{self.mode_var.get()}」登录（点「登录」）。", parent=self.top)
                 return
         self.app.launch_version(vid)
 
