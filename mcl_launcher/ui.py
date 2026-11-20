@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "132"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "133"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -488,7 +488,7 @@ class SplashScreen:
         self._refresh_mode_state()
 
     def _open_mod(self):
-        self.app.show_page("mod")
+        self.app.show_page("home")
         self.open_main()
 
     def _about(self):
@@ -1447,7 +1447,7 @@ class MCLApp:
         tk.Label(top, text="MCL", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=PANEL).pack(side="left", padx=(16, 4), pady=10)
         tk.Label(top, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
         for text, cmd in (("启动", self.show_splash),
-                          ("下载", lambda: self.show_page("mod")),
+                          ("下载", lambda: self.show_page("home")),
                           ("设置", lambda: self.show_page("settings")),
                           ("更多", self._about)):
             tk.Button(top, text=text, font=(FONT, 10), bg=PANEL, fg=FG,
@@ -2065,8 +2065,6 @@ class MCLApp:
         hrow = tk.Frame(home, bg=BG)
         hrow.pack(fill="x", padx=14, pady=(12, 4))
         tk.Label(hrow, text="最新版本", font=(FONT, 16, "bold"), fg=FG, bg=BG).pack(side="left")
-        tk.Button(hrow, text="安装加载器", font=(FONT, 10), bg=ACCENT_DARK, fg="#ffffff",
-                  relief="flat", padx=10, pady=4, command=lambda: self.show_page("loader")).pack(side="right")
         cards = tk.Frame(home, bg=BG)
         cards.pack(fill="x", padx=14)
         self.home_release = self._card(cards, "最近发布的正式版", "…")
@@ -2082,8 +2080,6 @@ class MCLApp:
             b.pack(side="left", padx=(6, 0))
             self.cat_btns[key] = b
         self.cat_btns["release"].configure(bg=ACCENT_DARK, fg="#ffffff")
-        tk.Button(cat, text="安装加载器", font=(FONT, 10), bg=ACCENT_DARK, fg="#ffffff",
-                  relief="flat", padx=10, pady=4, command=lambda: self.show_page("loader")).pack(side="right")
         info = tk.Frame(home, bg=BG)
         info.pack(anchor="w", padx=14, pady=(6, 2))
         self.home_info = tk.Label(info, text="正在加载版本清单…", font=(FONT, 10), fg=FG_DIM, bg=BG, justify="left")
@@ -2101,9 +2097,7 @@ class MCLApp:
         btns = tk.Frame(card, bg=PANEL)
         btns.pack(anchor="w", padx=12, pady=(6, 0))
         card.vid = None
-        ttk.Button(btns, text="下载", width=7, command=lambda: self.download_version(card.vid)).pack(side="left", padx=(0, 8))
-        ttk.Button(btns, text="启动", width=7, style="Accent.TButton",
-                   command=lambda: self.launch_version(card.vid)).pack(side="left")
+        ttk.Button(btns, text="下载", width=7, command=lambda: self.download_version(card.vid)).pack(side="left")
         return card
 
     # ---------------- 版本分栏(正式/预览/远古/愚人节)
@@ -2133,10 +2127,7 @@ class MCLApp:
         bottom = tk.Frame(parent, bg=BG)
         bottom.pack(fill="x", padx=10, pady=(0, 10))
         self.dl_btn[key] = ttk.Button(bottom, text="下载", width=8, command=lambda: self.download_selected_version(key))
-        self.dl_btn[key].pack(side="left", padx=(0, 8))
-        self.launch_btn[key] = ttk.Button(bottom, text="启动此版本", width=8, style="Accent.TButton",
-                                          command=lambda: self.launch_selected_version(key))
-        self.launch_btn[key].pack(side="left")
+        self.dl_btn[key].pack(side="left")
 
     def _on_tree_select(self, key, tree):
         sel = tree.selection()
