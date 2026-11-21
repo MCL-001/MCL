@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import threading
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -881,3 +882,271 @@ def liteloader_installer_url(mcver, ver):
     repo_url = (entry.get("repo") or {}).get("url", "")
     base = repo_url.rstrip("/")
     return f"{base}/com/mumfrey/liteloader/{ver}/liteloader-{ver}.jar"
+
+
+# ================================================================ 中文翻译
+# 下载页（模组/资源包/光影）列表名是英文，这里补中文：先查本地常用表，再查磁盘缓存，
+# 最后走 MyMemory 免费接口（带限流保护），失败就返回空串，界面继续显示英文原名。
+_ZH_CACHE: dict = {}
+_ZH_LOCK = threading.Lock()
+_ZH_LOADED = {"done": False}
+
+# 常用中文名（key 为小写、符号归一化后的英文标题）
+KNOWN_ZH = {
+    # 模组 · 基础/前置
+    "fabric api": "Fabric API",
+    "forge": "Forge",
+    "neoforge": "NeoForge",
+    "quilt": "Quilt",
+    "architectury api": "Architectury API",
+    "cloth config": "Cloth Config 配置库",
+    "geckolib": "GeckoLib 动画库",
+    "curios": "饰品栏",
+    "patchouli": "帕秋莉手册",
+    "mod menu": "模组菜单",
+    "catalogue": "目录",
+    "configured": "配置界面",
+    # 模组 · 优化/性能
+    "sodium": "钠",
+    "sodium extra": "钠 · 扩展",
+    "lithium": "锂",
+    "starlight": "星光",
+    "krypton": "氪",
+    "indium": "铟",
+    "iris": "Iris 光影",
+    "iris shaders": "Iris 光影",
+    "oculus": "Oculus 光影",
+    "embeddium": "Embeddium 渲染",
+    "rubidium": "铷",
+    "optifine": "高清修复",
+    "entity culling": "实体剔除",
+    "ferritecore": "铁氧体核心",
+    "modernfix": "现代修复",
+    "memory leak fix": "内存泄漏修复",
+    "clumps": "经验聚合",
+    "smooth boot": "平滑启动",
+    "spark": "Spark 性能分析",
+    "chunky": "区块预生成",
+    "distant horizons": "远处的地平线",
+    "distanthorizons": "远处的地平线",
+    "rees sodium options": "钠选项重排",
+    "better fps": "更好的帧率",
+    # 模组 · 大型内容
+    "create": "机械动力",
+    "create steam n rails": "机械动力：蒸汽与铁轨",
+    "create crafts additions": "机械动力：工艺与附加",
+    "create additions": "机械动力：附加",
+    "applied energistics 2": "应用能源 2",
+    "refined storage": "精致存储",
+    "mekanism": "通用机械",
+    "thermal expansion": "热力膨胀",
+    "immersive engineering": "沉浸工程",
+    "industrial craft 2": "工业时代 2",
+    "ic2": "工业时代 2",
+    "gregtech": "格雷科技",
+    "botania": "植物魔法",
+    "thaumcraft": "神秘时代",
+    "ars nouveau": "新生魔艺",
+    "blood magic": "血魔法",
+    "mahou tsukai": "魔法使",
+    "irons spells": "铁之法术",
+    "forestry": "林业",
+    "railcraft": "铁路",
+    "galacticraft": "星系",
+    "ad astra": "星际",
+    "twilight forest": "暮色森林",
+    "biomes o plenty": "超多生物群系",
+    "alex s mobs": "Alex 的生物",
+    "ice and fire": "冰与火之歌",
+    "cobblemon": "方块宝可梦",
+    "pixelmon": "精灵宝可梦",
+    "epic fight": "史诗战斗",
+    "tacz": "TACZ 枪械",
+    "timeless and classics zero": "TACZ 枪械",
+    "farmers delight": "农夫乐事",
+    "quark": "夸克",
+    "supplementaries": "增补",
+    "waystones": "传送石碑",
+    "construction wand": "建筑魔杖",
+    "building gadgets": "建筑小工具",
+    "worldedit": "WorldEdit 创世神",
+    "litematica": "投影",
+    "minihud": "迷你 HUD",
+    "tweakeroo": "微调",
+    "carry on": "搬箱",
+    "toms simple storage": "Tom 的简易存储",
+    "functional storage": "实用存储",
+    "storage drawers": "抽屉",
+    "ftb quests": "FTB 任务",
+    "ftb chunks": "FTB 区块",
+    # 模组 · 界面/工具
+    "jei": "JEI 物品管理器",
+    "just enough items": "JEI 物品管理器",
+    "rei": "REI 物品管理器",
+    "roughly enough items": "REI 物品管理器",
+    "emi": "EMI 物品管理器",
+    "journeymap": "旅行地图",
+    "xaero s minimap": "Xaero 的小地图",
+    "xaero s world map": "Xaero 的世界地图",
+    "appleskin": "苹果皮",
+    "jade": "Jade 提示",
+    "wthit": "WTHIT 提示",
+    "the one probe": "探针",
+    "simple voice chat": "简易语音聊天",
+    "voice chat": "简易语音聊天",
+    # 资源包
+    "fresh animations": "清新动画",
+    "stay true": "保持真实",
+    "faithful": "忠实",
+    "purebdcraft": "纯 BD 工艺",
+    "john smith legacy": "约翰·史密斯 传承",
+    "dokucraft": "道库工艺",
+    "soartex fanver": "Soartex 粉丝版",
+    "better leaves": "更好的树叶",
+    "vanilla tweaks": "原版微调",
+    "bare bones": "极简像素",
+    "unique dark": "独特暗色",
+    # 光影
+    "bsl shaders": "BSL 光影",
+    "complementary reimagined": "互补重制光影",
+    "complementary shaders": "互补光影",
+    "sildur s vibrant shaders": "Sildur 鲜艳光影",
+    "photon shader": "Photon 光影",
+    "photon": "Photon 光影",
+    "bliss shader": "Bliss 光影",
+    "bliss": "Bliss 光影",
+    "makeup ultra fast shaders": "极速光影",
+    "chocapic13": "Chocapic13 光影",
+    "kappa shader": "Kappa 光影",
+    "nostalgia shader": "怀旧光影",
+    "rethinking voxels": "重构体素光影",
+    "seus ptgi": "SEUS PTGI 光影",
+    "sonic ether s unbelievable shaders": "SEUS 光影",
+    "super duper vanilla shaders": "超原版光影",
+}
+
+
+def _zh_norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def _zh_cache_path():
+    return paths.mcl_dir() / "cache" / "zh_cache.json"
+
+
+def _zh_load():
+    if _ZH_LOADED["done"]:
+        return
+    _ZH_LOADED["done"] = True
+    try:
+        with open(_zh_cache_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            _ZH_CACHE.update({str(k): str(v) for k, v in d.items() if v})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _zh_save():
+    try:
+        p = _zh_cache_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_ZH_CACHE, f, ensure_ascii=False, indent=1)
+        tmp.replace(p)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _zh_known(title: str):
+    n = _zh_norm(title)
+    if not n:
+        return None
+    hit = KNOWN_ZH.get(n)
+    if hit:
+        return hit
+    for k, v in KNOWN_ZH.items():
+        if len(k) >= 5 and n.startswith(k):
+            return v
+    return None
+
+
+def _my_translate(text: str, timeout: float = 10) -> str:
+    """MyMemory 免费接口，单条翻译；失败抛异常。"""
+    q = urllib.parse.quote(text[:2000])
+    url = f"https://api.mymemory.translated.net/get?q={q}&langpair=en|zh-CN"
+    data = net.get_json(url, timeout=timeout)
+    if not isinstance(data, dict) or data.get("responseStatus") != 200:
+        raise RuntimeError(str((data or {}).get("responseDetails") or data.get("responseStatus"))
+                           if isinstance(data, dict) else "bad response")
+    zh = ((data.get("responseData") or {}).get("translatedText") or "").strip()
+    zh = zh.replace("&#39;", "'").replace("&quot;", '"').replace("&amp;", "&")
+    if not zh or _zh_norm(zh) == _zh_norm(text):
+        raise RuntimeError("no translation")
+    return zh
+
+
+def translate_zh(title: str, timeout: float = 10) -> str:
+    """单个英文名 → 中文；查不到返回空串（界面继续显示英文）。"""
+    t = (title or "").strip()
+    if not t:
+        return ""
+    _zh_load()
+    known = _zh_known(t)
+    if known:
+        return known
+    with _ZH_LOCK:
+        if t in _ZH_CACHE:
+            return _ZH_CACHE[t]
+    try:
+        zh = _my_translate(t, timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        log.debug("翻译失败 %s: %s", t, e)
+        return ""
+    with _ZH_LOCK:
+        _ZH_CACHE[t] = zh
+    _zh_save()
+    return zh
+
+
+def translate_zh_many(titles, workers: int = 6):
+    """批量翻标题：本地表/缓存命中不发请求，其余 6 线程并发；返回 {英文: 中文}。"""
+    _zh_load()
+    res, todo = {}, []
+    for raw in titles:
+        t = (raw or "").strip()
+        if not t or t in res:
+            continue
+        known = _zh_known(t)
+        if known:
+            res[t] = known
+            continue
+        with _ZH_LOCK:
+            cached = _ZH_CACHE.get(t)
+        if cached:
+            res[t] = cached
+            continue
+        todo.append(t)
+    if not todo:
+        return res
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(t):
+        try:
+            return t, _my_translate(t, timeout=10)
+        except Exception:  # noqa: BLE001
+            return t, ""
+
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as pool:
+        pairs = list(pool.map(one, todo))
+    new = {}
+    for t, zh in pairs:
+        if zh:
+            res[t] = zh
+            new[t] = zh
+    if new:
+        with _ZH_LOCK:
+            _ZH_CACHE.update(new)
+        _zh_save()
+    return res

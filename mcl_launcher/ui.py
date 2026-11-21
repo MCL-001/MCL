@@ -34,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "144"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "145"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -771,12 +771,29 @@ class SplashScreen:
         except tk.TclError:
             pass
 
+    def _remember_version(self, vid):
+        """记住玩家最后选择的版本，下次开启动器自动选中它"""
+        vid = str(vid or "").strip()
+        if not vid or vid in ("加载中…", "暂无已下载版本"):
+            return
+        try:
+            self.cfg.set("lastVersion", vid)
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _poll_manifest(self):
         if self.app.manifest_ready:
             dl = self._downloaded_versions()
             if dl:
-                if self.vid_var.get() == "加载中…":
-                    self.vid_var.set(dl[0])
+                cur = self.vid_var.get()
+                if cur in ("加载中…", "", "暂无已下载版本") or cur not in dl:
+                    last = ""
+                    try:
+                        last = str(self.cfg.get("lastVersion") or "").strip()
+                    except Exception:  # noqa: BLE001
+                        last = ""
+                    self.vid_var.set(last if last in dl else dl[0])
                 self.ready_var.set(f"已检测到 {len(dl)} 个已下载版本")
             else:
                 self.vid_var.set("暂无已下载版本")
@@ -956,6 +973,7 @@ class SplashScreen:
             messagebox.showinfo("提示", "请先选择一个版本。", parent=dlg)
             return
         self.vid_var.set(v)
+        self._remember_version(v)
         dlg.destroy()
 
     def _pick_toggle_fav(self, vid):
@@ -1043,6 +1061,10 @@ class SplashScreen:
 
     def _quit_all(self):
         """关闭启动页 = 退出整个程序（不再回到完整界面）"""
+        try:
+            self._remember_version(self.vid_var.get())
+        except Exception:  # noqa: BLE001
+            pass
         try:
             self.app.root.destroy()
         except Exception:  # noqa: BLE001
@@ -1383,6 +1405,7 @@ class MCLApp:
         self.content_loading = {}   # content tab -> 是否正在增量加载
         self.icon_loading = set()
         self.icon_cache = {}        # 图标 URL -> 原始字节（卡片重绘时直接复用，避免重复请求/丢图）
+        self._zh_busy = set()       # 正在后台翻译的英文标题（避免重复请求）
         self._auto_searched = set()
         self.trees = {}
         self.filters = {}
@@ -2114,6 +2137,13 @@ class MCLApp:
                 old_jar.replace(dst / f"{target}.jar")
             except OSError:
                 pass
+        # 上次选中的版本被改名了：跟着改，否则下次启动就找不到这个版本
+        try:
+            if str(self.cfg.get("lastVersion") or "") == str(old):
+                self.cfg.set("lastVersion", target)
+                self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
         return target
 
     def _find_loader_dir(self, before, marker):
@@ -2835,6 +2865,7 @@ class MCLApp:
         self.results[key] = hits
         self._cache_put(key, ctx)
         self._render_content_cards(key)
+        self._kick_translate(key, hits)
         self.set_status(f"已加载 {len(hits)} 条" + ("（已到末尾）" if ctx["done"] else ""))
 
     def _more_err(self, key, e):
@@ -2857,12 +2888,58 @@ class MCLApp:
         self.set_status(f"搜索失败: {e}，请点「搜索」重试")
         self.search_err_shown = True
 
+    def _kick_translate(self, key, hits):
+        """模组/资源包/光影列表补中文名：后台批量翻译，回来就就地重绘卡片。
+        整合包、数据包按需求不翻译。"""
+        if key not in ("mod", "resourcepack", "shader"):
+            return
+        todo = [h for h in hits
+                if (h.get("title") or "").strip() and not h.get("title_zh")
+                and h["title"] not in self._zh_busy]
+        if not todo:
+            return
+        titles = [h["title"] for h in todo]
+        self._zh_busy.update(titles)
+
+        def work():
+            return content.translate_zh_many(titles)
+
+        def done(res):
+            self._zh_busy.difference_update(titles)
+            got = 0
+            for h in todo:
+                zh = (res or {}).get(h["title"])
+                if zh and zh != h["title"]:
+                    h["title_zh"] = zh
+                    got += 1
+            if not got:
+                return
+            cv = self.content_canvas.get(key)
+            pos = None
+            try:
+                pos = cv.yview()[0] if cv is not None else None
+            except Exception:  # noqa: BLE001
+                pos = None
+            self._render_content_cards(key)
+            if pos is not None:
+                try:
+                    cv.yview_moveto(pos)  # 补翻译时不要把人滚回顶部
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def failed(_e):
+            self._zh_busy.difference_update(titles)
+
+        q = run_async(work)
+        poll_queue(self.root, q, done, failed)
+
     def _content_done(self, key, hits, quiet=False):
         self.results[key] = hits
         ps = self.page_state.get(key)
         if ps:
             ps["cur"] = 1
         self._render_content_cards(key)
+        self._kick_translate(key, hits)
         if not quiet:
             self.set_status(f"找到 {len(hits)} 条结果（翻到页尾自动加载更多）")
 
@@ -2925,8 +3002,16 @@ class MCLApp:
                                    fg=FG_DIM, bg=PANEL2)
                 head = tk.Frame(row0, bg=PANEL)
                 head.pack(side="left", fill="x", expand=True)
-                tk.Label(head, text=h.get("title", ""), font=(FONT, 11, "bold"), fg=FG,
-                         bg=PANEL, anchor="w").pack(fill="x")
+                en = h.get("title", "")
+                zh = h.get("title_zh") or ""
+                if zh and zh != en:  # 模组/资源包/光影补了中文名：中文主标题 + 英文原名小字
+                    tk.Label(head, text=zh, font=(FONT, 11, "bold"), fg=FG,
+                             bg=PANEL, anchor="w").pack(fill="x")
+                    tk.Label(head, text=en, font=(FONT, 8), fg=FG_DIM,
+                             bg=PANEL, anchor="w").pack(fill="x")
+                else:
+                    tk.Label(head, text=en, font=(FONT, 11, "bold"), fg=FG,
+                             bg=PANEL, anchor="w").pack(fill="x")
                 if h.get("author"):
                     tk.Label(head, text="作者: " + h.get("author", ""), font=(FONT, 8), fg=FG_DIM,
                              bg=PANEL, anchor="w").pack(fill="x")
@@ -3119,27 +3204,28 @@ class MCLApp:
         self._download_hit(key, hit, name, dest_dir, loaders, gamever)
 
     def _download_hit(self, key, hit, name, dest_dir, loaders=None, gamever="全部"):
-        """取到具体下载信息 → 玩家确认 → 落到自动算好的目录 → 完成后打开文件夹。"""
+        """取到具体下载信息 → 玩家确认 → 落到自动算好的目录 → 完成后只弹提示。"""
+        label = (hit.get("title_zh") or name or "").strip() or name  # 模组/资源包/光影用中文名
         gvs = None if gamever == "全部" else [gamever]
         if hit.get("source") == "curseforge":
             if hit.get("cfw"):
                 # 免密钥（CFWidget 直链）：文件名已知，直接进确认框
                 fname = hit.get("file_name", "download.jar")
-                self._download_to(name, dest_dir, content.cfw_file_url(hit["file_id"], fname),
+                self._download_to(label, dest_dir, content.cfw_file_url(hit["file_id"], fname),
                                   fname, None, hit.get("size") or hit.get("file_size"))
                 return
             key_ = self.cfg.get("curseforgeKey", "")
-            self.set_status(f"正在获取 {name} 的下载信息…")
+            self.set_status(f"正在获取 {label} 的下载信息…")
 
             def on_file(info):
-                self._download_to(name, dest_dir, info["url"],
+                self._download_to(label, dest_dir, info["url"],
                                   info.get("filename", "download.jar"), info.get("sha1"),
                                   info.get("size"))
 
             q1 = run_async(lambda: content.curse_pick_file(key_, hit),
-                           on_error=lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
+                           on_error=lambda e: self._download_err(None, f"获取 {label} 下载信息失败", e))
             poll_queue(self.root, q1, on_file,
-                       lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
+                       lambda e: self._download_err(None, f"获取 {label} 下载信息失败", e))
             return
         try:
             vinfo = content.modrinth_pick_version(hit["project_id"], game_versions=gvs, loaders=loaders)
@@ -3147,7 +3233,7 @@ class MCLApp:
             messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
             return
         ver = str(vinfo.get("version_number") or "").strip()
-        self._download_to((f"{name} {ver}" if ver else name), dest_dir, vinfo.get("url", ""),
+        self._download_to((f"{label} {ver}" if ver else label), dest_dir, vinfo.get("url", ""),
                           vinfo.get("filename", "download.jar"), vinfo.get("sha1"),
                           vinfo.get("size"))
 
@@ -3180,7 +3266,7 @@ class MCLApp:
 
         def done(p):
             msg = (f"文件已存在，未重复下载:\n{p}" if state["skipped"] else f"已下载到:\n{p}")
-            self._download_done(pd, msg, open_file=str(p))
+            self._download_done(pd, msg)  # 完成只弹提示，不自动打开文件夹
 
         def failed(e):
             self._download_err(pd, f"下载 {name} 失败", e)
@@ -3482,6 +3568,12 @@ class MCLApp:
     def launch_version(self, vid, game_dir=None):
         if not vid:
             return
+        try:  # 记住这次选的版本，下次开启动器自动选中
+            if str(self.cfg.get("lastVersion") or "") != str(vid):
+                self.cfg.set("lastVersion", str(vid))
+                self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
         entry = self._find_entry(vid)
         if not entry:
             messagebox.showerror("错误", f"清单中找不到版本 {vid}", parent=self._visible_parent())
