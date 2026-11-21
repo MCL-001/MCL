@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "134"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "135"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1575,14 +1575,18 @@ class MCLApp:
         top.pack(fill="x", padx=14, pady=(12, 6))
         tk.Label(top, text="游戏版本", font=(FONT, 11), fg=FG, bg=BG).pack(side="left")
         self.ver_var = tk.StringVar(value="")
-        self.ver_entry = ttk.Combobox(top, textvariable=self.ver_var, font=(FONT, 11), width=16)
-        self.ver_entry.pack(side="left", padx=(8, 6))
+        # 版本号只读：由左侧「原版游戏」列表里点选带入，玩家不能手改
+        self.ver_entry = tk.Entry(top, textvariable=self.ver_var, font=(FONT, 11),
+                                  width=14, state="readonly", relief="flat", bd=0,
+                                  bg="#2a3038", fg=FG, readonlybackground="#2a3038",
+                                  insertbackground=FG, justify="center")
+        self.ver_entry.pack(side="left", padx=(8, 6), ipady=4)
         self.ver_entry.bind("<Return>", lambda e: self._loader_query())
         tk.Button(top, text="查可用加载器", font=(FONT, 10), bg=ACCENT_DARK, fg="#ffffff",
                   relief="flat", padx=10, pady=4, command=self._loader_query).pack(side="left")
-        tk.Button(top, text="最新版本", font=(FONT, 10), bg=PANEL2, fg=FG, relief="flat",
-                  padx=10, pady=4, command=self._loader_fill_latest).pack(side="left", padx=6)
-        self._loader_status = tk.Label(f, text="输入游戏版本（如 1.21.8 / 1.12.2 / 26.3）后回车或点「查可用加载器」",
+        tk.Label(top, text="（版本号由左侧版本列表点选，不能手改）", font=(FONT, 9),
+                 fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
+        self._loader_status = tk.Label(f, text="在左侧「原版游戏」列表里选一个版本，会自动带到这里",
                                        font=(FONT, 9), fg=FG_DIM, bg=BG, anchor="w")
         self._loader_status.pack(fill="x", padx=16)
         # 底部操作栏必须先 pack（side=bottom），否则会被下面 expand 的列表挤得看不见
@@ -1924,17 +1928,20 @@ class MCLApp:
             raise RuntimeError(f"安装失败（退出码 {proc.returncode}）：{tail}")
         # 3. 独立版本收尾（对齐 PCL2：加载器版本自带原版 jar；
         #    Fabric/Quilt 把继承 json 合并为独立 json；本次新建的原版文件夹删除）
+        new_fids = []
         if sel in ("fabric", "quilt", "forge", "neoforge"):
-            for d in vdir.iterdir():
+            for d in list(vdir.iterdir()):
                 if d.is_dir() and d.name not in before:
-                    self._finalize_standalone(d.name, mcver, base_was_absent)
+                    fid = self._rename_version_dir(d.name, mcver, sel, ver)
+                    new_fids.append(fid)
+                    self._finalize_standalone(fid, mcver, base_was_absent)
         # 4. Fabric 安装完成后自动附带安装 Fabric API；Quilt 附带 QSL/QFAPI
         extra = ""
         if sel == "fabric":
             pd.set_text("正在下载 Fabric API…")
             api_url = content.fabric_api_download_url(mcver)
             if api_url:
-                fid = self._find_loader_dir(before, "fabric-loader") or f"fabric-loader-{ver}-{mcver}"
+                fid = (new_fids[0] if new_fids else None) or self._find_loader_dir(before, "fabric-loader") or f"fabric-loader-{ver}-{mcver}"
                 if self.cfg.get("versionIsolation", True):
                     mods_d = paths.version_game_dir(fid) / "mods"
                 else:
@@ -1946,7 +1953,7 @@ class MCLApp:
             pd.set_text("正在下载 Quilt API（QSL/QFAPI）…")
             api_url = content.quilt_api_download_url(mcver)
             if api_url:
-                fid = self._find_loader_dir(before, "quilt-loader") or f"quilt-loader-{ver}-{mcver}"
+                fid = (new_fids[0] if new_fids else None) or self._find_loader_dir(before, "quilt-loader") or f"quilt-loader-{ver}-{mcver}"
                 if self.cfg.get("versionIsolation", True):
                     mods_d = paths.version_game_dir(fid) / "mods"
                 else:
@@ -1955,6 +1962,46 @@ class MCLApp:
                 net.download(api_url, mods_d / "quilt-api.jar")
                 extra = " + Quilt API"
         return f"已安装 {label} {ver}（{mcver}）{extra}".rstrip()
+
+    LOADER_ID_NAMES = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                       "quilt": "Quilt", "optifine": "OptiFine", "liteloader": "LiteLoader"}
+
+    def _canonical_ver_id(self, mcver, sel, ver):
+        """统一命名：版本号-加载器名_加载器版本号，例如 1.21.8-Forge_58.0.0"""
+        return f"{mcver}-{self.LOADER_ID_NAMES.get(sel, sel)}_{ver}"
+
+    def _rename_version_dir(self, old, mcver, sel, ver):
+        """安装器生成的版本目录改名成 版本号-加载器_加载器版本，
+        并同步 json 文件名/id 与 <同名>.jar。失败时保持原名。"""
+        import json
+        vdir = paths.versions_dir()
+        target = self._canonical_ver_id(mcver, sel, ver)
+        if old == target or target == mcver:
+            return old
+        src, dst = vdir / old, vdir / target
+        if not src.is_dir() or dst.exists():
+            return old
+        try:
+            os.rename(str(src), str(dst))
+        except OSError:
+            return old
+        old_json = dst / f"{old}.json"
+        if old_json.exists():
+            try:
+                data = json.loads(old_json.read_text(encoding="utf-8"))
+                data["id"] = target
+                new_json = dst / f"{target}.json"
+                new_json.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                old_json.unlink()
+            except Exception:  # noqa: BLE001
+                pass
+        old_jar = dst / f"{old}.jar"
+        if old_jar.exists():
+            try:
+                old_jar.replace(dst / f"{target}.jar")
+            except OSError:
+                pass
+        return target
 
     def _find_loader_dir(self, before, marker):
         """在新增版本目录中找出含 marker 的加载器版本文件夹名。"""
