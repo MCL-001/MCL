@@ -215,13 +215,23 @@ def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=No
         return None
     dest = paths.libraries_dir() / rel
     if dest.exists():
-        if sha1 and net.sha1_of(dest).lower() != sha1.lower():
-            try:
-                dest.unlink()
-            except OSError:
-                pass
-        else:
+        # 快速路径：先比大小（sha1 要读整个文件，117 个库累计几百 MB，启动会明显变慢）
+        size = (lib_artifact(lib) or {}).get("size")
+        try:
+            st = dest.stat()
+        except OSError:
+            st = None
+        if st is not None and st.st_size > 0:
+            if size and st.st_size == size:
+                return dest
+            if not size and not sha1:
+                return dest
+        if sha1 and st is not None and net.sha1_of(dest).lower() == sha1.lower():
             return dest
+        try:
+            dest.unlink()
+        except OSError:
+            pass
     # 主站失败时回退 BMCLAPI 镜像(按路径拼)
     urls = [url]
     urls.append(BMCL + "/libraries/" + rel.replace("\\", "/"))
@@ -247,7 +257,18 @@ def ensure_client_jar(vj: dict, progress=None) -> Path:
     url = dl.get("url")
     sha1 = dl.get("sha1")
     if dest.exists():
-        if not sha1 or net.sha1_of(dest).lower() == sha1.lower():
+        # 快速路径：比大小即可（客户端 jar 23MB，每次都算 sha1 纯属浪费）
+        size = dl.get("size")
+        try:
+            st = dest.stat()
+        except OSError:
+            st = None
+        if st is not None and st.st_size > 0:
+            if size and st.st_size == size:
+                return dest
+            if not size and not sha1:
+                return dest
+        if sha1 and net.sha1_of(dest).lower() == sha1.lower():
             return dest
     urls = [url] if url else []
     if base:
@@ -293,26 +314,46 @@ def ensure_assets(vj: dict, progress=None) -> str:
         return index_id
     # 新版本：hash 存储
     dest_root = paths.assets_dir() / "objects"
+    # 一次 scandir 收集两级目录里的文件名与大小：避免对 3600 个文件逐个 open 试读，
+    # 启动自检从数秒降到几十毫秒；只保留约 1/200 的抽样试读来发现坏块。
+    scan = {}
+    try:
+        if dest_root.exists():
+            with os.scandir(dest_root) as subs:
+                for sub in subs:
+                    if not sub.is_dir():
+                        continue
+                    try:
+                        with os.scandir(sub.path) as fs:
+                            for f in fs:
+                                if f.is_file():
+                                    try:
+                                        scan[f.name] = f.stat().st_size
+                                    except OSError:
+                                        pass
+                    except OSError:
+                        continue
+    except OSError:
+        scan = {}
     missing = []
+    verified = 0
     for path, info in objects.items():
         h = info.get("hash")
         if not h:
             continue
         dest = dest_root / h[:2] / h
-        need = False
-        try:
-            if not dest.exists():
-                need = True
-            elif dest.stat().st_size == 0:
-                need = True
-            else:
-                # 文件存在也要试着读一下：磁盘坏块会留下「存在但读不出」的坏文件
+        got = scan.get(h)
+        want = info.get("size")
+        if got is None or got == 0 or (want and got != want):
+            missing.append((path, info, dest))
+            continue
+        verified += 1
+        if verified % 200 == 1:
+            try:
                 with open(dest, "rb") as fh:
                     fh.read(512)
-        except OSError:
-            need = True
-        if need:
-            missing.append((path, info, dest))
+            except OSError:
+                missing.append((path, info, dest))
     total = len(missing)
     if progress and total:
         progress(f"准备下载 {total} 个游戏资源（并发下载中，网络慢会久一些）", 0, total)
@@ -445,6 +486,33 @@ def ensure_version(vj: dict, progress=None) -> dict:
         if progress:
             progress(f"完成 {name}", i + 1, total)
     return vj
+
+
+# ---------------------------------------------------------------- 语言
+def ensure_language(game_dir, code: str = "zh_CN") -> Path:
+    """启动前把 lang 写进 options.txt：首次进游戏直接是简体中文界面，
+    玩家自己在游戏里改过的语言会被这次写入覆盖回来（与 PCL2 的“默认中文”行为一致）。"""
+    p = Path(game_dir) / "options.txt"
+    lines = []
+    if p.exists():
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except Exception:  # noqa: BLE001
+            lines = []
+    target = f"lang:{code}"
+    for i, ln in enumerate(lines):
+        if ln.startswith("lang:"):
+            if ln.strip() != target:
+                lines[i] = target
+            break
+    else:
+        lines.insert(0, target)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as e:
+        log.warning("写入 options.txt 失败: %s", e)
+    return p
 
 
 # ---------------------------------------------------------------- 启动命令

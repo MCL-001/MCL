@@ -34,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "141"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "142"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -3646,6 +3646,7 @@ class MCLApp:
         vid = vj.get("id", "")
 
         def prep():
+            t0 = time.time()
             # 阶段2：下载文件
             install.ensure_version(vj, lambda m, d, t: (pd.set_text(m), pd.set(d, t)))
             paths.ensure_version_subdirs(vid)
@@ -3668,6 +3669,12 @@ class MCLApp:
             else:
                 mem = java.auto_memory_mb() if self.cfg.get("memoryAuto", True) else int(self.cfg.get("memoryMB", 4096))
             natives = install.ensure_natives(vj, lambda m, d, t: None)
+            gdir = game_dir or paths.game_dir()
+            # 启动前把游戏语言写成简体中文（老版本 options.txt 同样适用）
+            try:
+                install.ensure_language(gdir)
+            except Exception:  # noqa: BLE001
+                pass
             cmd = install.build_command(
                 vj, account, jexe, mem, natives,
                 extra_jvm=self.cfg.get("jvmArgs", ""),
@@ -3677,7 +3684,9 @@ class MCLApp:
                 ms_client_id=self.cfg.get("msClientId", ""),
                 xuid=(account.get("ms") or {}).get("xuid", ""),
             )
-            return cmd, game_dir or str(paths.game_dir())
+            cost = time.time() - t0
+            logging.getLogger("mcl.ui").info("启动前自检耗时 %.2fs (%s)", cost, vid)
+            return cmd, str(gdir), cost
 
         q = run_async(prep, on_done=lambda r: self._launch_stage3(vj, r, pd),
                       on_error=lambda e: self._download_err(pd, f"启动 {vid} 失败", e))
@@ -3710,11 +3719,14 @@ class MCLApp:
             pd.close()
         except Exception:  # noqa: BLE001
             pass
-        cmd, cwd = result
+        try:
+            cmd, cwd, cost = result
+        except (ValueError, TypeError):
+            cmd, cwd, cost = result[0], result[1], 0.0
         vid = vj.get("id", "")
         self.set_status(f"正在启动 {vid}…")
         win = LogWindow(self.root, f"MCL · {vid} 运行日志")
-        win.append("启动命令已生成，正在运行游戏…")
+        win.append(f"启动前自检 {cost:.1f} 秒，正在运行游戏…")
 
         def run():
             code = launch.run_game(cmd, cwd, on_line=lambda line: win.append(line))
