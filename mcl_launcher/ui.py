@@ -34,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "145"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "146"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -2276,6 +2276,16 @@ class MCLApp:
         self.home_info = tk.Label(info, text="正在加载版本清单…", font=(FONT, 10), fg=FG_DIM, bg=BG, justify="left")
         self.home_info.pack(anchor="w")
 
+    def _bind_all_click(self, w, fn):
+        """整块区域可点（Tkinter 事件不冒泡，子组件要逐个绑）"""
+        try:
+            w.configure(cursor="hand2")
+            w.bind("<Button-1>", lambda e: fn())
+        except Exception:  # noqa: BLE001
+            pass
+        for c in w.winfo_children():
+            self._bind_all_click(c, fn)
+
     def _card(self, parent, title, text):
         card = tk.Frame(parent, bg=PANEL, width=400, height=150, highlightbackground=PANEL2, highlightthickness=1)
         card.pack(side="left", padx=(0, 10))
@@ -2285,11 +2295,11 @@ class MCLApp:
         card.ver_label.pack(anchor="w", padx=12, pady=(4, 2))
         card.date_label = tk.Label(card, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
         card.date_label.pack(anchor="w", padx=12)
-        btns = tk.Frame(card, bg=PANEL)
-        btns.pack(anchor="w", padx=12, pady=(6, 0))
         card.vid = None
-        ttk.Button(btns, text="下载", width=7,
-                   command=lambda: self.download_version(card.vid, goto_loader=True)).pack(side="left")
+        # 不再提供「下载」按钮：点卡片等同于点下面版本列表的版本行 → 跳到加载器下载设置页
+        tk.Label(card, text="点卡片进入下载设置 →", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(
+            anchor="w", padx=12, pady=(8, 0))
+        self._bind_all_click(card, lambda: self._open_loader_for(card.vid) if card.vid else None)
         return card
 
     # ---------------- 版本分栏(正式/预览/远古/愚人节)
