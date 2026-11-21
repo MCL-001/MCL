@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "133"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "134"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -488,7 +488,7 @@ class SplashScreen:
         self._refresh_mode_state()
 
     def _open_mod(self):
-        self.app.show_page("home")
+        self.app.show_page("loader")
         self.open_main()
 
     def _about(self):
@@ -1447,7 +1447,7 @@ class MCLApp:
         tk.Label(top, text="MCL", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=PANEL).pack(side="left", padx=(16, 4), pady=10)
         tk.Label(top, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
         for text, cmd in (("启动", self.show_splash),
-                          ("下载", lambda: self.show_page("home")),
+                          ("下载", lambda: self.show_page("loader")),
                           ("设置", lambda: self.show_page("settings")),
                           ("更多", self._about)):
             tk.Button(top, text=text, font=(FONT, 10), bg=PANEL, fg=FG,
@@ -1585,6 +1585,16 @@ class MCLApp:
         self._loader_status = tk.Label(f, text="输入游戏版本（如 1.21.8 / 1.12.2 / 26.3）后回车或点「查可用加载器」",
                                        font=(FONT, 9), fg=FG_DIM, bg=BG, anchor="w")
         self._loader_status.pack(fill="x", padx=16)
+        # 底部操作栏必须先 pack（side=bottom），否则会被下面 expand 的列表挤得看不见
+        bottom = tk.Frame(f, bg=BG)
+        bottom.pack(side="bottom", fill="x", padx=14, pady=(4, 8))
+        tk.Button(bottom, text="下载游戏", font=(FONT, 11), bg=ACCENT_DARK, fg="#ffffff", relief="flat",
+                  padx=14, pady=6, command=self._loader_download_game).pack(side="left")
+        tk.Button(bottom, text="安装加载器", font=(FONT, 11), bg="#2f3641", fg="#ffffff", relief="flat",
+                  padx=14, pady=6, command=self._loader_install).pack(side="left", padx=10)
+        self._loader_msg = tk.Label(f, text="", font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left",
+                                    wraplength=920, anchor="w")
+        self._loader_msg.pack(side="bottom", fill="x", padx=16, pady=(0, 8))
         box = tk.Frame(f, bg=BG)
         box.pack(fill="both", expand=True, padx=14, pady=4)
         self._loader_rows = {}
@@ -1613,15 +1623,6 @@ class MCLApp:
             cb.pack(side="left", padx=8)
             cb.bind("<<ComboboxSelected>>", lambda e, kk=k: self._loader_pick(kk))
             self._loader_rows[k] = {"state": state, "cb": cb, "vers": []}
-        bottom = tk.Frame(f, bg=BG)
-        bottom.pack(fill="x", padx=14, pady=(4, 8))
-        tk.Button(bottom, text="下载游戏", font=(FONT, 11), bg=ACCENT_DARK, fg="#ffffff", relief="flat",
-                  padx=14, pady=6, command=self._loader_download_game).pack(side="left")
-        tk.Button(bottom, text="安装加载器", font=(FONT, 11), bg="#2f3641", fg="#ffffff", relief="flat",
-                  padx=14, pady=6, command=self._loader_install).pack(side="left", padx=10)
-        self._loader_msg = tk.Label(f, text="", font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left",
-                                    wraplength=920, anchor="w")
-        self._loader_msg.pack(fill="x", padx=16, pady=(0, 8))
         self.root.after(150, self._loader_fill_latest)
 
     def _loader_icon_photo(self, key, size=26):
