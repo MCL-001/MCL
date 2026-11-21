@@ -240,7 +240,19 @@ def ensure_assets(vj: dict, progress=None) -> str:
         if not h:
             continue
         dest = dest_root / h[:2] / h
-        if not dest.exists() or dest.stat().st_size == 0:
+        need = False
+        try:
+            if not dest.exists():
+                need = True
+            elif dest.stat().st_size == 0:
+                need = True
+            else:
+                # 文件存在也要试着读一下：磁盘坏块会留下「存在但读不出」的坏文件
+                with open(dest, "rb") as fh:
+                    fh.read(512)
+        except OSError:
+            need = True
+        if need:
             missing.append((path, info, dest))
     total = len(missing)
     if progress and total:
@@ -248,6 +260,14 @@ def ensure_assets(vj: dict, progress=None) -> str:
 
     def _dl_one(item):
         path, info, dest = item
+        try:
+            if dest.exists() and dest.stat().st_size == 0:
+                dest.unlink()
+        except OSError:
+            try:
+                dest.unlink()
+            except Exception:  # noqa: BLE001
+                pass
         dest.parent.mkdir(parents=True, exist_ok=True)
         # 官方源失败自动切换 BMCLAPI 镜像，提高弱网环境成功率
         urls = [_object_url(info.get("hash"), info.get("url")), _object_url(info.get("hash"), None, mirror=True)]
@@ -356,8 +376,12 @@ def ensure_version(vj: dict, progress=None) -> dict:
             if name != "游戏资源":
                 raise
             # 资源是启动必需，下载失败必须中止启动，避免游戏缺文件崩溃
+            hint = ""
+            if "1392" in str(e) or "损坏" in str(e):
+                hint = ("\n这看起来是该磁盘出现了坏块或文件系统损坏，"
+                        "请用管理员身份运行「chkdsk G: /f」修复后再试（盘符换成游戏所在盘）。")
             raise RuntimeError(
-                f"游戏资源下载失败（网络不稳定）: {e}\n请检查网络后重试，已下载部分会自动续传。"
+                f"游戏资源下载失败: {e}{hint}\n已下载的部分会自动续传。"
             ) from e
         if progress:
             progress(f"完成 {name}", i + 1, total)

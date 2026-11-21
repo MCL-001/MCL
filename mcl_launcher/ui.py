@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """MCL 启动器 - 图形界面"""
 import json
+import logging
 import os
 import base64
 import io
@@ -33,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "138"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "139"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1648,6 +1649,7 @@ class MCLApp:
             cb.bind("<<ComboboxSelected>>", lambda e, kk=k: self._loader_pick(kk))
             self._loader_rows[k] = {"state": state, "cb": cb, "vers": []}
         self.root.after(150, self._loader_fill_latest)
+        self.root.after(600, self._migrate_version_names)
 
     def _loader_icon_photo(self, key, size=26):
         photos = getattr(self, "_loader_photos", None)
@@ -1667,6 +1669,33 @@ class MCLApp:
             return ph
         except Exception:  # noqa: BLE001
             return None
+
+    def _migrate_version_names(self):
+        """把以前安装器生成的老名字（1.20.1-forge-47.4.28 / fabric-loader-0.20.1-26.3）
+        统一成 版本号-加载器_加载器版本。目标名已存在或磁盘读写失败就跳过。"""
+        try:
+            vdir = paths.versions_dir()
+            if not vdir.is_dir():
+                return
+            changed = []
+            for d in list(vdir.iterdir()):
+                if not d.is_dir():
+                    continue
+                p = content.parse_loader_vid(d.name)
+                if not p:
+                    continue
+                mc, key, ver = p
+                auto = self._canonical_ver_id(mc, key, ver)
+                if d.name == auto:
+                    continue
+                got = self._rename_version_dir(d.name, mc, key, ver, use_custom=False)
+                if got != d.name:
+                    changed.append(f"{d.name} -> {got}")
+                    logging.getLogger("mcl.ui").info("版本目录改名: %s -> %s", d.name, got)
+            if changed:
+                self.set_status("已整理版本名: " + "，".join(changed))
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("mcl.ui").warning("整理版本名失败: %s", e)
 
     def _loader_fill_latest(self):
         try:
@@ -3018,15 +3047,38 @@ class MCLApp:
             return
         ContentDetail(self._visible_parent(), self, key, hit)
 
+    def _current_gamever(self):
+        """启动页当前在用的版本 → 游戏版本号（1.21.8-Forge_58.0.0 => 1.21.8）"""
+        cur = ""
+        for getter in (lambda: self.vid_var.get(), lambda: self.splash.vid_var.get()):
+            try:
+                v = getter()
+            except Exception:  # noqa: BLE001
+                continue
+            if v and str(v) != "暂无已下载版本":
+                cur = str(v).strip()
+                break
+        if not cur:
+            try:
+                cur = str(self.cfg.get("lastVersion") or "")
+            except Exception:  # noqa: BLE001
+                cur = ""
+        parsed = content.parse_loader_vid(cur) if cur else None
+        return parsed[0] if parsed else cur
+
     def _content_dest_dir(self, key, gamever, loaders=None):
-        """内容下载的默认落点：模组进装了加载器的版本目录，其余进对应游戏版本目录"""
+        """下载落点：模组进「当前游戏版本+加载器」目录，资源包/数据包/光影进当前游戏版本目录；
+        筛选是「全部」时按启动页当前版本走，绝不随手丢到共享 .minecraft 里。"""
         isolate = self.cfg.get("versionIsolation", True)
-        if not isolate or gamever == "全部":
+        if not isolate:
+            return content.install_dir_for(key, isolate=False)
+        gv = gamever if gamever != "全部" else self._current_gamever()
+        if not gv:
             return content.install_dir_for(key, isolate=False)
         if key == "mod":
-            vname = self._resolve_mod_version_dir(gamever, (loaders or [None])[0])
+            vname = self._resolve_mod_version_dir(gv, (loaders or [None])[0])
         else:
-            vname = gamever
+            vname = gv
         return content.install_dir_for(key, version=vname, isolate=True)
 
     def _ask_save_location(self, dest_dir, filename):
@@ -3042,16 +3094,14 @@ class MCLApp:
             return None
 
     def _download_uri(self, key, url, sha1, filename, name):
-        """下载具体版本文件：先让玩家自选保存位置，再下载到所选位置。"""
+        """下载具体版本文件：直接落到自动算好的目录（不再弹保存框），下完打开文件夹"""
         gamever = self._filter_values(key)("gamever")
         ctype = self._filter_values(key)("ctype")
         lk = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None) if ctype != "全部" else None
         dest_dir = self._content_dest_dir(key, gamever, [lk] if lk else None)
-        out = self._ask_save_location(dest_dir, net.sanitize_filename(filename))
-        if not out:
-            messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-            return
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+        out = str(Path(dest_dir) / net.sanitize_filename(filename))
+        self.set_status(f"正在下载 {name} → {dest_dir}")
+        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
         def work():
             dest = Path(out)
@@ -3082,13 +3132,10 @@ class MCLApp:
             return
         if hit.get("source") == "curseforge":
             if hit.get("cfw"):
-                # 免密钥（CFWidget 直链）：下载前弹「选择保存位置」
+                # 免密钥（CFWidget 直链）：直接下到目标目录
                 filename = net.sanitize_filename(hit.get("file_name", "download.jar"))
-                out = self._ask_save_location(dest_dir, filename)
-                if not out:
-                    messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-                    return
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+                out = str(Path(dest_dir) / filename)
+                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
                 def work():
                     dest = Path(out)
@@ -3108,11 +3155,8 @@ class MCLApp:
 
             def on_file(info):
                 filename = net.sanitize_filename(info.get("filename", "download.jar"))
-                out2 = self._ask_save_location(dest_dir, filename)
-                if not out2:
-                    messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-                    return
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+                out2 = str(Path(dest_dir) / filename)
+                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
                 def work():
                     dest = Path(out2)
@@ -3137,11 +3181,9 @@ class MCLApp:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
             return
-        out = self._ask_save_location(dest_dir, filename)
-        if not out:
-            messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-            return
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+        out = str(Path(dest_dir) / filename)
+        self.set_status(f"正在下载 {name} → {dest_dir}")
+        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
         def work():
             dest = Path(out)
@@ -3364,13 +3406,10 @@ class MCLApp:
             return
         if hit.get("source") == "curseforge":
             if hit.get("cfw"):
-                # 免密钥（CFWidget 直链）：下载前弹「选择保存位置」
+                # 免密钥（CFWidget 直链）：直接下到目标目录
                 filename = net.sanitize_filename(hit.get("file_name", "download.jar"))
-                out = self._ask_save_location(dest_dir, filename)
-                if not out:
-                    messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-                    return
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+                out = str(Path(dest_dir) / filename)
+                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
                 def work():
                     dest = Path(out)
@@ -3390,11 +3429,8 @@ class MCLApp:
 
             def on_file(info):
                 filename = net.sanitize_filename(info.get("filename", "download.jar"))
-                out2 = self._ask_save_location(dest_dir, filename)
-                if not out2:
-                    messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-                    return
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+                out2 = str(Path(dest_dir) / filename)
+                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
                 def work():
                     dest = Path(out2)
@@ -3419,11 +3455,9 @@ class MCLApp:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
             return
-        out = self._ask_save_location(dest_dir, filename)
-        if not out:
-            messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
-            return
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", "准备下载…")
+        out = str(Path(dest_dir) / filename)
+        self.set_status(f"正在下载 {name} → {dest_dir}")
+        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
 
         def work():
             dest = Path(out)
