@@ -46,6 +46,10 @@ def resolve_inherited(vj: dict, _depth: int = 0) -> dict:
     arguments.game / arguments.jvm 父在前子在后。"""
     if not vj or _depth > 6:
         return vj
+    # 幂等：已合并过的 json 直接返回，否则父版参数会被重复拼一次
+    # （Forge 会因此报 MultipleArgumentsForOptionException: gameDir）
+    if vj.get("_mclMerged"):
+        return vj
     parent_id = vj.get("inheritsFrom")
     if not parent_id:
         return vj
@@ -70,6 +74,7 @@ def resolve_inherited(vj: dict, _depth: int = 0) -> dict:
     if not out.get("minecraftArguments") and parent.get("minecraftArguments"):
         out["minecraftArguments"] = parent["minecraftArguments"]
     out["id"] = vj.get("id") or parent.get("id")
+    out["_mclMerged"] = True
     return out
 
 
