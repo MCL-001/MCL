@@ -489,9 +489,10 @@ def ensure_version(vj: dict, progress=None) -> dict:
 
 
 # ---------------------------------------------------------------- 语言
-def ensure_language(game_dir, code: str = "zh_CN") -> Path:
+def ensure_language(game_dir, code: str = "zh_cn") -> Path:
     """启动前把 lang 写进 options.txt：首次进游戏直接是简体中文界面，
-    玩家自己在游戏里改过的语言会被这次写入覆盖回来（与 PCL2 的“默认中文”行为一致）。"""
+    玩家自己在游戏里改过的语言会被这次写入覆盖回来（与 PCL2 的“默认中文”行为一致）。
+    注意 MC 的语言代码是全小写（zh_cn / zh_tw），写成 zh_CN 不会被识别。"""
     p = Path(game_dir) / "options.txt"
     lines = []
     if p.exists():
@@ -502,7 +503,7 @@ def ensure_language(game_dir, code: str = "zh_CN") -> Path:
     target = f"lang:{code}"
     for i, ln in enumerate(lines):
         if ln.startswith("lang:"):
-            if ln.strip() != target:
+            if ln.strip().lower() != target.lower():
                 lines[i] = target
             break
     else:
