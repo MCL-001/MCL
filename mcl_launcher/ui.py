@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "135"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "136"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -424,7 +424,7 @@ class SplashScreen:
         tk.Label(topbar, text="MCL", font=("Segoe UI", 20, "bold"), fg=ACCENT, bg=PANEL2).pack(side="left", padx=(16, 6), pady=8)
         tk.Label(topbar, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL2).pack(side="left", pady=8)
         for text, cmd in (("启动", self.do_launch),
-                          ("下载", self._open_mod),
+                          ("下载", self._open_download),
                           ("设置", self.open_settings),
                           ("更多", self._about)):
             ttk.Button(topbar, text=text, command=cmd).pack(side="left", padx=(10, 0), pady=8)
@@ -486,6 +486,11 @@ class SplashScreen:
                  font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(pady=(10, 0))
         i18n.apply_tree(self.top)
         self._refresh_mode_state()
+
+    def _open_download(self):
+        """启动页顶部「下载」：进原版游戏页"""
+        self.app.show_page("home")
+        self.open_main()
 
     def _open_mod(self):
         self.app.show_page("loader")
@@ -1447,7 +1452,7 @@ class MCLApp:
         tk.Label(top, text="MCL", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=PANEL).pack(side="left", padx=(16, 4), pady=10)
         tk.Label(top, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
         for text, cmd in (("启动", self.show_splash),
-                          ("下载", lambda: self.show_page("loader")),
+                          ("下载", lambda: self.show_page("home")),
                           ("设置", lambda: self.show_page("settings")),
                           ("更多", self._about)):
             tk.Button(top, text=text, font=(FONT, 10), bg=PANEL, fg=FG,
@@ -1586,6 +1591,21 @@ class MCLApp:
                   relief="flat", padx=10, pady=4, command=self._loader_query).pack(side="left")
         tk.Label(top, text="（版本号由左侧版本列表点选，不能手改）", font=(FONT, 9),
                  fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
+        # 第二行：版本名字（可改；版本号那一段始终保留）
+        nrow = tk.Frame(f, bg=BG)
+        nrow.pack(fill="x", padx=14, pady=(0, 6))
+        tk.Label(nrow, text="版本名字", font=(FONT, 11), fg=FG, bg=BG).pack(side="left")
+        self.name_var = tk.StringVar(value="")
+        self._name_edited = False
+        self.name_entry = tk.Entry(nrow, textvariable=self.name_var, font=(FONT, 11),
+                                   width=34, relief="flat", bd=0, bg="#2a3038", fg=FG,
+                                   insertbackground=FG)
+        self.name_entry.pack(side="left", padx=(8, 6), ipady=4)
+        tk.Label(nrow, text="（可改成你想要的叫法，开头的版本号不变）", font=(FONT, 9),
+                 fg=FG_DIM, bg=BG).pack(side="left")
+        self.name_entry.bind("<KeyRelease>", lambda e: setattr(self, "_name_edited", True))
+        self.name_entry.bind("<FocusOut>", lambda e: self._normalize_name())
+        self.name_entry.bind("<Return>", lambda e: (self._normalize_name(), "break"))
         self._loader_status = tk.Label(f, text="在左侧「原版游戏」列表里选一个版本，会自动带到这里",
                                        font=(FONT, 9), fg=FG_DIM, bg=BG, anchor="w")
         self._loader_status.pack(fill="x", padx=16)
@@ -1654,6 +1674,8 @@ class MCLApp:
             lat = mf.latest_release(m)
             if lat and not self.ver_var.get().strip():
                 self.ver_var.set(lat.get("id", ""))
+                self._name_edited = False
+                self._sync_ver_name()
         except Exception:  # noqa: BLE001
             pass
 
@@ -1688,6 +1710,67 @@ class MCLApp:
                     r2["cb"].configure(values=restored, state="readonly")
                     if cur2 not in restored:
                         r2["cb"].set("不选择加载器")
+        self._sync_ver_name()
+
+    def _loader_picked(self):
+        """当前选中的（第一个）加载器 => (key, value)"""
+        for k, r in self._loader_rows.items():
+            v = r["cb"].get() if r["vers"] else ""
+            if v and v != "不选择加载器" and "不兼容" not in v:
+                return k, v
+        return None, None
+
+    def _auto_ver_name(self):
+        """自动版本名：没选加载器 = 原版版本号；选了 = 版本号-加载器_加载器版本号"""
+        mcver = self.ver_var.get().strip()
+        if not mcver:
+            return ""
+        k, v = self._loader_picked()
+        if not k:
+            return mcver
+        if k == "forge" and v.startswith(mcver + "-"):
+            v = v[len(mcver) + 1:]
+        return self._canonical_ver_id(mcver, k, v)
+
+    def _sync_ver_name(self):
+        """版本号 / 加载器选择变化时自动刷新版本名字（玩家手动改过就不覆盖）"""
+        if getattr(self, "_name_edited", False):
+            return
+        auto = self._auto_ver_name()
+        if auto and getattr(self, "name_var", None) is not None:
+            self.name_var.set(auto)
+
+    def _sanitize_name(self, v, mcver):
+        for ch in '\\/:*?"<>|':
+            v = v.replace(ch, "")
+        v = "".join(v.split())
+        if mcver and v != mcver and not v.startswith(mcver + "-"):
+            if v.startswith(mcver):
+                v = mcver + "-" + v[len(mcver):]
+            else:
+                v = f"{mcver}-{v}"
+        return v[:64]
+
+    def _normalize_name(self):
+        """失焦/回车时整理玩家填的名字：去非法字符，保证以版本号开头"""
+        if getattr(self, "name_var", None) is None:
+            return
+        mcver = self.ver_var.get().strip()
+        v = self.name_var.get().strip()
+        if not v:
+            self._name_edited = False
+            self._sync_ver_name()
+            return
+        v = self._sanitize_name(v, mcver)
+        self.name_var.set(v)
+        self._name_edited = True
+
+    def _target_vname(self, mcver, auto):
+        """安装时真正用的目录名：玩家改过的名字优先（仍保证版本号前缀）"""
+        v = (self.name_var.get().strip() if getattr(self, "name_var", None) is not None else "")
+        if not v:
+            return auto
+        return self._sanitize_name(v, mcver) or auto
 
     def _optifine_forge_link(self):
         # OptiFine 是模组，兼容的 Forge 只显示官方推荐稳定版；不自动选中，由玩家自己选择
@@ -1840,17 +1923,18 @@ class MCLApp:
     def _loader_install_multi(self, picked, mcver, pd):
         msgs = []
         first = True
+        multi = len(picked) > 1
         # Forge/NeoForge 安装器生成独立完整版本（自带库+jar，不需要原版文件夹）；
         # Fabric/Quilt 依赖继承原版；单独装 OptiFine/LiteLoader 也要基础版本。
         # 所以只有 picked 里没有 Forge/NeoForge 时才需要下载游戏本体。
         base_needed = not any(s in ("forge", "neoforge") for s, _ in picked)
         for sel, ver in picked:
             msgs.append(self._install_one(sel, ver, mcver, pd, first=first,
-                                          base_needed=base_needed))
+                                          base_needed=base_needed, multi=multi))
             first = False
         return "，".join(msgs) + f"（{mcver}）"
 
-    def _install_one(self, sel, ver, mcver, pd, first=True, base_needed=True):
+    def _install_one(self, sel, ver, mcver, pd, first=True, base_needed=True, multi=False):
         import subprocess
         vdir = paths.versions_dir()
         # 记录：原版文件夹在本次安装前是否存在（用于安装后安全清理）
@@ -1932,7 +2016,7 @@ class MCLApp:
         if sel in ("fabric", "quilt", "forge", "neoforge"):
             for d in list(vdir.iterdir()):
                 if d.is_dir() and d.name not in before:
-                    fid = self._rename_version_dir(d.name, mcver, sel, ver)
+                    fid = self._rename_version_dir(d.name, mcver, sel, ver, use_custom=not multi)
                     new_fids.append(fid)
                     self._finalize_standalone(fid, mcver, base_was_absent)
         # 4. Fabric 安装完成后自动附带安装 Fabric API；Quilt 附带 QSL/QFAPI
@@ -1970,12 +2054,13 @@ class MCLApp:
         """统一命名：版本号-加载器名_加载器版本号，例如 1.21.8-Forge_58.0.0"""
         return f"{mcver}-{self.LOADER_ID_NAMES.get(sel, sel)}_{ver}"
 
-    def _rename_version_dir(self, old, mcver, sel, ver):
+    def _rename_version_dir(self, old, mcver, sel, ver, use_custom=True):
         """安装器生成的版本目录改名成 版本号-加载器_加载器版本，
         并同步 json 文件名/id 与 <同名>.jar。失败时保持原名。"""
         import json
         vdir = paths.versions_dir()
-        target = self._canonical_ver_id(mcver, sel, ver)
+        auto = self._canonical_ver_id(mcver, sel, ver)
+        target = self._target_vname(mcver, auto) if use_custom else auto
         if old == target or target == mcver:
             return old
         src, dst = vdir / old, vdir / target
@@ -2145,7 +2230,8 @@ class MCLApp:
         btns = tk.Frame(card, bg=PANEL)
         btns.pack(anchor="w", padx=12, pady=(6, 0))
         card.vid = None
-        ttk.Button(btns, text="下载", width=7, command=lambda: self.download_version(card.vid)).pack(side="left")
+        ttk.Button(btns, text="下载", width=7,
+                   command=lambda: self.download_version(card.vid, goto_loader=True)).pack(side="left")
         return card
 
     # ---------------- 版本分栏(正式/预览/远古/愚人节)
@@ -2187,6 +2273,8 @@ class MCLApp:
 
     def _open_loader_for(self, vid):
         self.ver_var.set(vid)
+        self._name_edited = False
+        self._sync_ver_name()
         self.show_page("loader")
         self._loader_query()
 
@@ -2931,6 +3019,14 @@ class MCLApp:
             return
         ContentDetail(self._visible_parent(), self, key, hit)
 
+    def _content_dest_dir(self, key, gamever):
+        """内容下载的默认落点：模组进装了加载器的版本目录，其余进对应游戏版本目录"""
+        isolate = self.cfg.get("versionIsolation", True)
+        if not isolate or gamever == "全部":
+            return content.install_dir_for(key, isolate=False)
+        vname = self._resolve_mod_version_dir(gamever) if key == "mod" else gamever
+        return content.install_dir_for(key, version=vname, isolate=True)
+
     def _ask_save_location(self, dest_dir, filename):
         """下载前弹「选择保存位置」（PCL2 风格）；取消返回 None。"""
         try:
@@ -2946,11 +3042,7 @@ class MCLApp:
     def _download_uri(self, key, url, sha1, filename, name):
         """下载具体版本文件：先让玩家自选保存位置，再下载到所选位置。"""
         gamever = self._filter_values(key)("gamever")
-        isolate = self.cfg.get("versionIsolation", True)
-        if isolate and gamever != "全部":
-            dest_dir = content.install_dir_for(key, version=gamever, isolate=True)
-        else:
-            dest_dir = content.install_dir_for(key, isolate=False)
+        dest_dir = self._content_dest_dir(key, gamever)
         out = self._ask_save_location(dest_dir, net.sanitize_filename(filename))
         if not out:
             messagebox.showinfo("提示", "已取消下载", parent=self._visible_parent())
@@ -2964,9 +3056,9 @@ class MCLApp:
             return net.download(url, dest, sha1=sha1,
                                 progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                       on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                    lambda e: self._download_err(pd, f"下载 {name} 失败", e))
 
     def _download_card(self, key, hit):
@@ -2980,13 +3072,7 @@ class MCLApp:
         gvs = None if gamever == "全部" else [gamever]
         source = self._filter_values(key)("source")
         name = hit.get("title", "")
-        isolate = self.cfg.get("versionIsolation", True)
-        dest_dir = None
-        if isolate:
-            if gamever != "全部":
-                dest_dir = content.install_dir_for(key, version=gamever, isolate=True)
-            else:
-                dest_dir = content.install_dir_for(key, isolate=False)
+        dest_dir = self._content_dest_dir(key, gamever)
         if key == "modpack":
             self._install_modpack_hit(hit, loaders=loaders)
             return
@@ -3007,9 +3093,9 @@ class MCLApp:
                     return net.download(content.cfw_file_url(hit["file_id"], hit.get("file_name", "download.jar")),
                                         dest, progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                               on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                            lambda e: self._download_err(pd, f"下载 {name} 失败", e))
                 return
             # 有密钥/镜像：先取文件名 → 下载前弹「选择保存位置」→ 下载到所选路径
@@ -3032,7 +3118,7 @@ class MCLApp:
                                         progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
                 q2 = run_async(work)
-                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                            lambda e: self._download_err(pd, f"下载 {name} 失败", e))
 
             q1 = run_async(lambda: content.curse_pick_file(key_, hit),
@@ -3060,9 +3146,9 @@ class MCLApp:
             return net.download(vinfo["url"], dest, sha1=vinfo.get("sha1"),
                                 progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                       on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                    lambda e: self._download_err(pd, f"下载 {name} 失败", e))
 
     def _content_save_prompt(self, pd, p, dest_dir):
@@ -3084,7 +3170,7 @@ class MCLApp:
                 p = Path(out)
         except Exception:  # noqa: BLE001
             pass
-        self._download_done(pd, f"已下载到:\n{p}")
+        self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent))
 
     def _selected_hit(self, key):
         tree = self.trees.get(key)
@@ -3117,7 +3203,7 @@ class MCLApp:
             return
         self.download_version(vid)
 
-    def download_version(self, vid):
+    def download_version(self, vid, goto_loader=False):
         if not vid:
             messagebox.showinfo("提示", "该版本暂不可用", parent=self._visible_parent())
             return
@@ -3133,19 +3219,35 @@ class MCLApp:
             pd.close()
             messagebox.showerror("下载失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
             return
+        done = lambda _: self._download_done(pd, f"版本 {vid} 下载完成", goto_loader, vid)  # noqa: E731
         q = run_async(lambda: install.ensure_version(vj, lambda m, d, t: (pd.set_text(m), pd.set(d, t))),
-                      on_done=lambda _: self._download_done(pd, f"版本 {vid} 下载完成"),
+                      on_done=done,
                       on_error=lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
-        poll_queue(self.root, q, lambda _: self._download_done(pd, f"版本 {vid} 下载完成"), lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
+        poll_queue(self.root, q, done, lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
 
-    def _download_done(self, pd, msg):
+    def _download_done(self, pd, msg, goto_loader=False, vid=None, open_dir=None):
         try:
             pd.close()
         except Exception:  # noqa: BLE001
             pass
         self.set_status(msg)
+        if goto_loader and vid:
+            # 原版下好了，直接带去加载器选择页，版本号已填，玩家挑加载器即可
+            try:
+                self.ver_var.set(vid)
+                self._sync_ver_name()
+                self.show_page("loader")
+            except Exception:  # noqa: BLE001
+                pass
         messagebox.showinfo("完成", msg, parent=self._visible_parent())
         self._refresh_statuses()
+        if open_dir:
+            # 下载完自动打开所在文件夹，玩家能直接看到文件
+            try:
+                if os.path.isdir(open_dir):
+                    os.startfile(open_dir)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _download_err(self, pd, title, e):
         try:
@@ -3154,6 +3256,28 @@ class MCLApp:
             pass
         self.set_status(f"{title}: {e}")
         messagebox.showerror(title, str(e), parent=self._visible_parent())
+
+    def _resolve_mod_version_dir(self, gamever):
+        """模组的落点版本目录：优先装了加载器的 1.21.8-Forge_58.0.0 这类目录，没有才用纯原版"""
+        base = paths.versions_dir()
+        if not base.is_dir():
+            return gamever
+        cands = []
+        for d in base.iterdir():
+            if not d.is_dir() or d.name == gamever:
+                continue
+            if not d.name.startswith(gamever + "-"):
+                continue
+            p = content.parse_loader_vid(d.name)
+            if p and p[0] == gamever and p[1] in ("fabric", "forge", "neoforge", "quilt", "optifine", "liteloader"):
+                cands.append(d)
+        if not cands:
+            return gamever
+        try:
+            cands.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return cands[0].name
 
     def download_selected_content(self, key):
         hit = self._selected_hit(key)
@@ -3170,13 +3294,7 @@ class MCLApp:
         gvs = None if gamever == "全部" else [gamever]
         source = self._filter_values(key)("source")
         name = hit.get("title", "")
-        isolate = self.cfg.get("versionIsolation", True)
-        dest_dir = None
-        if isolate:
-            if gamever != "全部":
-                dest_dir = content.install_dir_for(key, version=gamever, isolate=True)
-            else:
-                dest_dir = content.install_dir_for(key, isolate=False)
+        dest_dir = self._content_dest_dir(key, gamever)
         if key == "modpack":
             self._install_modpack_hit(hit, loaders=loaders)
             return
@@ -3197,9 +3315,9 @@ class MCLApp:
                     return net.download(content.cfw_file_url(hit["file_id"], hit.get("file_name", "download.jar")),
                                         dest, progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                               on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                            lambda e: self._download_err(pd, f"下载 {name} 失败", e))
                 return
             # 有密钥/镜像：先取文件名 → 下载前弹「选择保存位置」→ 下载到所选路径
@@ -3222,7 +3340,7 @@ class MCLApp:
                                         progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
                 q2 = run_async(work)
-                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                            lambda e: self._download_err(pd, f"下载 {name} 失败", e))
 
             q1 = run_async(lambda: content.curse_pick_file(key_, hit),
@@ -3250,9 +3368,9 @@ class MCLApp:
             return net.download(vinfo["url"], dest, sha1=vinfo.get("sha1"),
                                 progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                       on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}"),
+        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_dir=str(Path(p).parent)),
                    lambda e: self._download_err(pd, f"下载 {name} 失败", e))
 
     # ================================================================ 整合包

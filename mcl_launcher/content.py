@@ -598,20 +598,28 @@ import xml.etree.ElementTree as ET  # noqa: E402
 FABRIC_META = "https://meta.fabricmc.net/v2"
 QUILT_META = "https://meta.quiltmc.org/v3"
 FORGE_MAVEN_META = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
+FORGE_MAVEN_MIRROR = "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.xml"
 NEOFORGE_MAVEN_META = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
 NEOFORGE_MAVEN_MIRROR = "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml"
 LITELOADER_VERSIONS_URL = "https://dl.liteloader.com/versions/versions.json"
 
 
-def _meta_versions(urls, timeout=25):
-    """依次尝试多个 maven-metadata.xml 源，返回 <version> 列表（保序）"""
+_META_CACHE = {}
+
+
+def _meta_versions(urls, timeout=10):
+    """依次尝试多个 maven-metadata.xml 源，返回 <version> 列表（保序，进程内缓存）"""
     last = None
     for u in urls:
+        hit = _META_CACHE.get(u)
+        if hit:
+            return list(hit)
         try:
             raw = net.get_bytes(u, timeout=timeout)
             root = ET.fromstring(raw)
             vs = [v.text for v in root.iter("version") if v.text]
             if vs:
+                _META_CACHE[u] = list(vs)
                 return vs
         except Exception as e:  # noqa: BLE001
             last = e
@@ -665,7 +673,7 @@ def quilt_installer_info():
 
 def forge_versions(mcver):
     """该游戏版本的 Forge 版本（maven-metadata，如 26.3-66.1.0），取最新 60 个稳定版"""
-    vs = _meta_versions([FORGE_MAVEN_META])
+    vs = _meta_versions([FORGE_MAVEN_MIRROR, FORGE_MAVEN_META])
     prefix = mcver + "-"
     out = [v for v in vs if v.startswith(prefix)]
 
@@ -706,6 +714,13 @@ TYPE_ICONS = {
 def parse_loader_vid(vid):
     """从版本文件夹名解析 (游戏版本号, 加载器key, 加载器版本)；识别不了返回 None"""
     import re
+    # MCL 标准命名：1.21.8-Forge_58.0.0 / 1.21.8-NeoForge_21.1.0 / 1.21.8-Fabric_0.16.9
+    m = re.match(r"^([0-9][0-9.]*)-(Fabric|Forge|NeoForge|Quilt|OptiFine|LiteLoader)_(.+)$", vid)
+    if m:
+        _names = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                  "quilt": "Quilt", "optifine": "OptiFine", "liteloader": "LiteLoader"}
+        key = next(k for k, n in _names.items() if n == m.group(2))
+        return m.group(1), key, m.group(3)
     m = re.match(r"^(fabric|quilt)-loader-(.+)-([0-9][0-9.]*)$", vid)
     if m:
         return m.group(3), m.group(1), m.group(2)
@@ -738,7 +753,7 @@ def forge_recommended(mcver):
 
 def neoforge_versions(mcver):
     """该游戏版本的 NeoForge 版本（官方源被墙时走 BMCLAPI 镜像）"""
-    vs = _meta_versions([NEOFORGE_MAVEN_META, NEOFORGE_MAVEN_MIRROR])
+    vs = _meta_versions([NEOFORGE_MAVEN_MIRROR, NEOFORGE_MAVEN_META])  # 镜像优先，国内快
     # NeoForge 版本号前段对应 MC：1.21.8 → 21.8；26.3 → 26.3
     prefix = mcver[2:] if mcver.startswith("1.") else mcver
     out = [v for v in vs if v.startswith(prefix)]
