@@ -158,6 +158,7 @@ def cfwidget_project(slug: str) -> dict:
             "url": cfw_file_url(fi.get("id"), fi.get("name") or fi.get("display") or "download.jar"),
             "filename": fi.get("name") or fi.get("display") or "download.jar",
             "sha1": None,
+            "size": fi.get("size"),
             "date": (fi.get("uploaded_at") or "")[:10],
             "file_id": fi.get("id"),
         })
@@ -254,6 +255,7 @@ def modrinth_pick_version(project_id: str, game_versions=None, loaders=None):
         "url": f.get("url", ""),
         "filename": f.get("filename", "download"),
         "sha1": (f.get("hashes") or {}).get("sha1"),
+        "size": f.get("size"),
         "version_number": v.get("version_number", ""),
         "game_versions": v.get("game_versions", [])[:3],
     }
@@ -501,12 +503,14 @@ def curse_pick_file(api_key: str, hit: dict) -> dict:
         url = f.get("downloadUrl") or f.get("fileUrl") or ""
         if not url:
             raise ContentError("CurseForge 文件无直链，请使用网页下载")
-        return {"filename": f.get("fileName") or "download.jar", "url": _cf_cdn(url)}
+        return {"filename": f.get("fileName") or "download.jar", "url": _cf_cdn(url),
+                "size": f.get("fileLength")}
     except Exception:
         if not api_key and hit.get("file_id") and hit.get("file_name"):
             url = cfw_file_url(hit["file_id"], hit["file_name"])
             if url:
-                return {"filename": hit["file_name"], "url": url}
+                return {"filename": hit["file_name"], "url": url,
+                        "size": hit.get("size") or hit.get("file_size")}
         raise
 
 

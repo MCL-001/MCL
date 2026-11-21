@@ -34,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "143"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "144"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -3081,39 +3081,27 @@ class MCLApp:
             vname = gv
         return content.install_dir_for(key, version=vname, isolate=True)
 
-    def _ask_save_location(self, dest_dir, filename):
-        """下载前弹「选择保存位置」（PCL2 风格）；取消返回 None。"""
+    def _ask_save_path(self, dest_dir, filename):
+        """Windows 原生「保存」对话框：初始目录=启动器算好的目录、初始文件名=要下的文件。
+        点「保存」→ 返回目标路径（开始下载）；点「取消」→ 返回 None（不下载）。"""
         try:
             out = filedialog.asksaveasfilename(
-                parent=self._visible_parent(), title="选择保存位置",
+                parent=self._visible_parent(), title="保存下载文件",
                 initialdir=str(dest_dir), initialfile=filename,
                 defaultextension=os.path.splitext(filename)[1] or ".jar",
-                filetypes=[("文件", "*.*")])
+                filetypes=[("所有文件", "*.*")])
             return out or None
         except Exception:  # noqa: BLE001
             return None
 
-    def _download_uri(self, key, url, sha1, filename, name):
-        """下载具体版本文件：直接落到自动算好的目录（不再弹保存框），下完打开文件夹"""
+    def _download_uri(self, key, url, sha1, filename, name, size=None):
+        """下载具体版本文件：先确认，再落到自动算好的目录，下完打开文件夹"""
         gamever = self._filter_values(key)("gamever")
         ctype = self._filter_values(key)("ctype")
         lk = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None) if ctype != "全部" else None
         dest_dir = self._content_dest_dir(key, gamever, [lk] if lk else None)
-        out = str(Path(dest_dir) / net.sanitize_filename(filename))
-        self.set_status(f"正在下载 {name} → {dest_dir}")
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-        def work():
-            dest = Path(out)
-            if dest.exists():
-                return dest
-            return net.download(url, dest, sha1=sha1,
-                                progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                      on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                   lambda e: self._download_err(pd, f"下载 {name} 失败", e))
+        self._download_to(name, dest_dir, url, filename, sha1, size,
+                          note="下载完成后会自动打开该文件夹。")
 
     def _download_card(self, key, hit):
         gamever = self._filter_values(key)("gamever")
@@ -3123,100 +3111,82 @@ class MCLApp:
             loader_key = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None)
             if loader_key:
                 loaders = [loader_key]
-        gvs = None if gamever == "全部" else [gamever]
-        source = self._filter_values(key)("source")
         name = hit.get("title", "")
         dest_dir = self._content_dest_dir(key, gamever, loaders)
         if key == "modpack":
             self._install_modpack_hit(hit, loaders=loaders)
             return
+        self._download_hit(key, hit, name, dest_dir, loaders, gamever)
+
+    def _download_hit(self, key, hit, name, dest_dir, loaders=None, gamever="全部"):
+        """取到具体下载信息 → 玩家确认 → 落到自动算好的目录 → 完成后打开文件夹。"""
+        gvs = None if gamever == "全部" else [gamever]
         if hit.get("source") == "curseforge":
             if hit.get("cfw"):
-                # 免密钥（CFWidget 直链）：直接下到目标目录
-                filename = net.sanitize_filename(hit.get("file_name", "download.jar"))
-                out = str(Path(dest_dir) / filename)
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-                def work():
-                    dest = Path(out)
-                    if dest.exists():
-                        return dest
-                    return net.download(content.cfw_file_url(hit["file_id"], hit.get("file_name", "download.jar")),
-                                        dest, progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                              on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                           lambda e: self._download_err(pd, f"下载 {name} 失败", e))
+                # 免密钥（CFWidget 直链）：文件名已知，直接进确认框
+                fname = hit.get("file_name", "download.jar")
+                self._download_to(name, dest_dir, content.cfw_file_url(hit["file_id"], fname),
+                                  fname, None, hit.get("size") or hit.get("file_size"))
                 return
-            # 有密钥/镜像：先取文件名 → 下载前弹「选择保存位置」→ 下载到所选路径
             key_ = self.cfg.get("curseforgeKey", "")
             self.set_status(f"正在获取 {name} 的下载信息…")
 
             def on_file(info):
-                filename = net.sanitize_filename(info.get("filename", "download.jar"))
-                out2 = str(Path(dest_dir) / filename)
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-                def work():
-                    dest = Path(out2)
-                    if dest.exists():
-                        return dest
-                    return net.download(info["url"], dest,
-                                        progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-                q2 = run_async(work)
-                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                           lambda e: self._download_err(pd, f"下载 {name} 失败", e))
+                self._download_to(name, dest_dir, info["url"],
+                                  info.get("filename", "download.jar"), info.get("sha1"),
+                                  info.get("size"))
 
             q1 = run_async(lambda: content.curse_pick_file(key_, hit),
                            on_error=lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
             poll_queue(self.root, q1, on_file,
                        lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
             return
-        # Modrinth：下载前弹「选择保存位置」，选好后直接下载到所选位置
         try:
             vinfo = content.modrinth_pick_version(hit["project_id"], game_versions=gvs, loaders=loaders)
-            filename = net.sanitize_filename(vinfo.get("filename", "download.jar"))
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
             return
-        out = str(Path(dest_dir) / filename)
-        self.set_status(f"正在下载 {name} → {dest_dir}")
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
+        ver = str(vinfo.get("version_number") or "").strip()
+        self._download_to((f"{name} {ver}" if ver else name), dest_dir, vinfo.get("url", ""),
+                          vinfo.get("filename", "download.jar"), vinfo.get("sha1"),
+                          vinfo.get("size"))
+
+    def _download_to(self, name, dest_dir, url, filename, sha1=None, size=None, note=""):
+        """统一出口：先弹 Windows「保存」对话框（目录/文件名已预填），玩家点「保存」才下载。"""
+        if not url:
+            messagebox.showerror("错误", f"{name} 没有可用的下载地址", parent=self._visible_parent())
+            return
+        filename = net.sanitize_filename(filename or "download.jar")
+        default = Path(dest_dir) / filename
+        chosen = self._ask_save_path(dest_dir, filename)
+        if not chosen:
+            self.set_status("已取消下载")
+            return
+        out = str(chosen)
+        target_dir = str(Path(chosen).parent)
+        # 选的就是启动器算好的那个文件且已存在 → 不必重下；选到别的位置则照常写入
+        skip_if_exists = str(Path(chosen).resolve()).lower() == str(default.resolve()).lower()
+        self.set_status(f"正在下载 {name} → {target_dir}")
+        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {target_dir}…")
+        state = {"skipped": False}
 
         def work():
             dest = Path(out)
-            if dest.exists():
+            if skip_if_exists and dest.exists():
+                state["skipped"] = True
                 return dest
-            return net.download(vinfo["url"], dest, sha1=vinfo.get("sha1"),
+            return net.download(url, dest, sha1=sha1,
                                 progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
 
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                      on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                   lambda e: self._download_err(pd, f"下载 {name} 失败", e))
+        def done(p):
+            msg = (f"文件已存在，未重复下载:\n{p}" if state["skipped"] else f"已下载到:\n{p}")
+            self._download_done(pd, msg, open_file=str(p))
 
-    def _content_save_prompt(self, pd, p, dest_dir):
-        """下载完成后弹「选择保存位置」让玩家自选（PCL2 风格）；取消则留在默认目录。"""
-        try:
-            pd.close()  # 先释放进度窗的模态 grab，否则保存对话框弹不出来
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            p = Path(p)
-            init_dir = dest_dir or p.parent
-            out = filedialog.asksaveasfilename(
-                parent=self._visible_parent(), title="选择保存位置",
-                initialdir=str(init_dir), initialfile=p.name,
-                defaultextension=p.suffix or ".jar",
-                filetypes=[("文件", "*.*")])
-            if out:
-                shutil.copy2(str(p), out)
-                p = Path(out)
-        except Exception:  # noqa: BLE001
-            pass
-        self._download_done(pd, f"已下载到:\n{p}", open_file=str(p))
+        def failed(e):
+            self._download_err(pd, f"下载 {name} 失败", e)
+
+        q = run_async(work, on_done=done, on_error=failed)
+        poll_queue(self.root, q, done, failed)
 
     def _selected_hit(self, key):
         tree = self.trees.get(key)
@@ -3397,83 +3367,23 @@ class MCLApp:
             loader_key = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None)
             if loader_key:
                 loaders = [loader_key]
-        gvs = None if gamever == "全部" else [gamever]
-        source = self._filter_values(key)("source")
         name = hit.get("title", "")
         dest_dir = self._content_dest_dir(key, gamever, loaders)
         if key == "modpack":
             self._install_modpack_hit(hit, loaders=loaders)
             return
-        if hit.get("source") == "curseforge":
-            if hit.get("cfw"):
-                # 免密钥（CFWidget 直链）：直接下到目标目录
-                filename = net.sanitize_filename(hit.get("file_name", "download.jar"))
-                out = str(Path(dest_dir) / filename)
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-                def work():
-                    dest = Path(out)
-                    if dest.exists():
-                        return dest
-                    return net.download(content.cfw_file_url(hit["file_id"], hit.get("file_name", "download.jar")),
-                                        dest, progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-                q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                              on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-                poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                           lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-                return
-            # 有密钥/镜像：先取文件名 → 下载前弹「选择保存位置」→ 下载到所选路径
-            key_ = self.cfg.get("curseforgeKey", "")
-            self.set_status(f"正在获取 {name} 的下载信息…")
-
-            def on_file(info):
-                filename = net.sanitize_filename(info.get("filename", "download.jar"))
-                out2 = str(Path(dest_dir) / filename)
-                pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-                def work():
-                    dest = Path(out2)
-                    if dest.exists():
-                        return dest
-                    return net.download(info["url"], dest,
-                                        progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-                q2 = run_async(work)
-                poll_queue(self.root, q2, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                           lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-
-            q1 = run_async(lambda: content.curse_pick_file(key_, hit),
-                           on_error=lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
-            poll_queue(self.root, q1, on_file,
-                       lambda e: self._download_err(None, f"获取 {name} 下载信息失败", e))
-            return
-        # Modrinth：下载前弹「选择保存位置」，选好后直接下载到所选位置
-        try:
-            vinfo = content.modrinth_pick_version(hit["project_id"], game_versions=gvs, loaders=loaders)
-            filename = net.sanitize_filename(vinfo.get("filename", "download.jar"))
-        except Exception as e:  # noqa: BLE001
-            messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
-            return
-        out = str(Path(dest_dir) / filename)
-        self.set_status(f"正在下载 {name} → {dest_dir}")
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {dest_dir}…")
-
-        def work():
-            dest = Path(out)
-            if dest.exists():
-                return dest
-            return net.download(vinfo["url"], dest, sha1=vinfo.get("sha1"),
-                                progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
-
-        q = run_async(work, on_done=lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                      on_error=lambda e: self._download_err(pd, f"下载 {name} 失败", e))
-        poll_queue(self.root, q, lambda p: self._download_done(pd, f"已下载到:\n{p}", open_file=str(p)),
-                   lambda e: self._download_err(pd, f"下载 {name} 失败", e))
+        self._download_hit(key, hit, name, dest_dir, loaders, gamever)
 
     # ================================================================ 整合包
     def _install_modpack_hit(self, hit, loaders=None):
         name = hit.get("title", "")
+        if not messagebox.askokcancel(
+                "安装整合包",
+                f"确定安装整合包「{name}」吗？\n\n会先下载整合包再解压到新的实例目录，"
+                f"模组较多时需要等待；完成后可在整合包分栏启动。",
+                parent=self._visible_parent()):
+            self.set_status("已取消安装")
+            return
         pd = ProgressDialog(self._visible_parent(), f"安装整合包 {name}", "正在下载整合包…")
 
         def work():
@@ -4912,7 +4822,8 @@ class ContentDetail:
     def _dl(self, v):
         name = (v.get("filename") or v.get("version_number") or "download")
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
-                               self.detail.get("title", name) + " " + v.get("version_number", ""))
+                               self.detail.get("title", name) + " " + v.get("version_number", ""),
+                               v.get("size"))
 
 
 
