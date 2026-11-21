@@ -34,7 +34,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "146"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "147"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1900,13 +1900,13 @@ class MCLApp:
                 r["state"].configure(text=f"{len(val)} 个版本", fg=ACCENT)
                 n_ok += 1
             elif st == "ok":
-                r["state"].configure(text="模组加载器不兼容", fg=ERR)
+                r["state"].configure(text="此版本没有这个加载器", fg=WARN)
                 r["cb"].configure(state="disabled")
             else:
                 r["state"].configure(text="查询失败", fg=WARN)
                 r["cb"].configure(state="disabled")
         self._loader_msg.configure(
-            text=f"支持 {n_ok}/6 个。想装哪个就在下拉里选版本，兼容的可同时选（会一起安装），不兼容的会自动禁用。OptiFine 是模组不是加载器，可与 Forge/NeoForge/LiteLoader 共存。")
+            text=f"支持 {n_ok}/6 个。显示「此版本没有这个加载器」表示该加载器没为这个游戏版本发布过。想装哪个就在下拉里选版本，兼容的可同时选（会一起安装），不兼容的会自动禁用。OptiFine 是模组不是加载器，可与 Forge/NeoForge/LiteLoader 共存。")
 
     def _loader_download_game(self):
         mcver = self.ver_var.get().strip()
