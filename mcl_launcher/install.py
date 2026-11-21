@@ -20,10 +20,64 @@ def local_version_path(vid: str) -> Path:
     return paths.versions_dir() / vid / f"{vid}.json"
 
 
+def load_local_json(vid: str) -> dict:
+    """读 versions/<vid>/<vid>.json，不存在返回 None"""
+    if not vid:
+        return None
+    p = paths.versions_dir() / vid / f"{vid}.json"
+    if not p.exists():
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _gaid(lib: dict) -> str:
+    n = lib.get("name") or ""
+    parts = n.split(":")
+    return ":".join(parts[:2]) if len(parts) >= 2 else n
+
+
+def resolve_inherited(vj: dict, _depth: int = 0) -> dict:
+    """按 inheritsFrom 链把父版本合并进来（PCL2 的做法：启动时组合，不依赖安装时的合并）。
+    父在前、子在后；libraries 按 groupId:artifactId 去重（子覆盖父）；
+    arguments.game / arguments.jvm 父在前子在后。"""
+    if not vj or _depth > 6:
+        return vj
+    parent_id = vj.get("inheritsFrom")
+    if not parent_id:
+        return vj
+    parent = load_local_json(parent_id)
+    if not parent:
+        return vj
+    parent = resolve_inherited(parent, _depth + 1)
+    out = dict(parent)
+    out.update({k: v for k, v in vj.items() if v is not None})
+    libs_p = list(parent.get("libraries") or [])
+    libs_c = list(vj.get("libraries") or [])
+    if libs_p or libs_c:
+        c_keys = {_gaid(l) for l in libs_c}
+        out["libraries"] = [l for l in libs_p if _gaid(l) not in c_keys] + libs_c
+    pa = parent.get("arguments") or {}
+    ca = vj.get("arguments") or {}
+    if pa or ca:
+        out["arguments"] = {
+            "game": list(pa.get("game") or []) + list(ca.get("game") or []),
+            "jvm": list(pa.get("jvm") or []) + list(ca.get("jvm") or []),
+        }
+    if not out.get("minecraftArguments") and parent.get("minecraftArguments"):
+        out["minecraftArguments"] = parent["minecraftArguments"]
+    out["id"] = vj.get("id") or parent.get("id")
+    return out
+
+
 def get_version_json(entry: dict) -> dict:
-    """下载/读取版本 JSON(从清单 url)。本地版本(如已改名/整合包)直接返回内置 json。"""
+    """下载/读取版本 JSON(从清单 url)。本地版本(如已改名/整合包)直接返回内置 json。
+    只要带 inheritsFrom 就合并父版本，保证启动/下载拿到的都是完整信息。"""
     if entry.get("json"):
-        return entry["json"]
+        return resolve_inherited(entry["json"])
     vid = entry.get("id", "")
     url = entry.get("url", "")
     dest = local_version_path(vid)
@@ -32,11 +86,11 @@ def get_version_json(entry: dict) -> dict:
         data = net.get_json(url, timeout=30)
         with open(dest, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        return data
-    except Exception as e:  # noqa: BLE001
+        return resolve_inherited(data)
+    except Exception:
         if dest.exists():
             with open(dest, "r", encoding="utf-8") as f:
-                return json.load(f)
+                return resolve_inherited(json.load(f))
         raise
 
 
@@ -415,6 +469,7 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
                   natives_dir: Path, extra_jvm: str = "", game_dir=None,
                   resolution: str = "", authlib_jar=None, auth_server=None,
                   ms_client_id: str = "", xuid: str = "") -> list:
+    vj = resolve_inherited(vj)
     vid = vj.get("id", "")
     game_dir = Path(game_dir or paths.game_dir())
     assets_root = str(paths.assets_dir())
@@ -459,10 +514,14 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
         "launcher_name": "MCL",
         "launcher_version": "1.0",
         "classpath": classpath,
-        "resolution_width": width or "",
-        "resolution_height": height or "",
-        "clientid": ms_client_id,
-        "xuid": xuid,
+        "resolution_width": width or "854",
+        "resolution_height": height or "480",
+        "clientid": ms_client_id or "0",
+        "xuid": xuid or "0",
+        "auth_xuid": xuid or "0",
+        # Forge 1.17+ / NeoForge 的 BootstrapLauncher 依赖这两个占位符
+        "library_directory": str(paths.libraries_dir()),
+        "classpath_separator": os.pathsep,
     }
 
     jvm = ["-Xmx{}M".format(memory_mb), "-Xms{}M".format(memory_mb)]
@@ -501,6 +560,11 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
     # 兜底1：确保 -cp 存在（fabric/quilt 等 json 不自带 -cp 模板时 classpath 会丢）
     if "-cp" not in jvm:
         jvm = ["-cp", classpath] + jvm
+    # Forge 1.17+ / NeoForge：BootstrapLauncher 从 -DlegacyClassPath 或 java.class.path
+    # 拿原版类路径（PCL2/HMCL 同样显式传入，避免 -cp 被 -p 抢占后读不到）
+    if vj.get("mainClass", "").endswith("BootstrapLauncher") and not any(
+            a.startswith("-DlegacyClassPath=") for a in jvm):
+        jvm = ["-DlegacyClassPath=" + classpath] + jvm
     # 兜底2：fabric/quilt 的 -DFabricMcEmu 需要填入原版 classpath（原版库 + 原版 jar），
     # 否则 KnotClient 找不到原版客户端类
     for i, a in enumerate(jvm):
