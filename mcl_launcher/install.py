@@ -178,15 +178,22 @@ def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=No
 
 def ensure_client_jar(vj: dict, progress=None) -> Path:
     vid = vj.get("id", "")
-    dest = version_jar_path(vid)
+    # 加载器版本的 json 没有自己的客户端 jar，要用它所继承的原版版本去下
+    base = vj.get("jar") or vj.get("inheritsFrom") or ""
+    if base == vid:
+        base = ""
+    target_vid = base or vid
+    dest = version_jar_path(target_vid)
     dl = (vj.get("downloads") or {}).get("client") or {}
     url = dl.get("url")
     sha1 = dl.get("sha1")
     if dest.exists():
-        if sha1 and net.sha1_of(dest).lower() == sha1.lower():
+        if not sha1 or net.sha1_of(dest).lower() == sha1.lower():
             return dest
     urls = [url] if url else []
-    urls.append(BMCL + f"/version/{vid}/client")
+    if base:
+        urls.append(BMCL + f"/version/{base}/client")
+    urls.append(BMCL + f"/version/{target_vid}/client")
     last = None
     for u in urls:
         try:

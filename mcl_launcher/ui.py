@@ -33,7 +33,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "137"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "138"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1924,10 +1924,9 @@ class MCLApp:
         msgs = []
         first = True
         multi = len(picked) > 1
-        # Forge/NeoForge 安装器生成独立完整版本（自带库+jar，不需要原版文件夹）；
-        # Fabric/Quilt 依赖继承原版；单独装 OptiFine/LiteLoader 也要基础版本。
-        # 所以只有 picked 里没有 Forge/NeoForge 时才需要下载游戏本体。
-        base_needed = not any(s in ("forge", "neoforge") for s, _ in picked)
+        # Forge/NeoForge 的版本虽然自带库，但仍要原版的 client jar 与资源文件，
+        # 所以任何加载器都先确保原版就绪（已存在会按 sha1 跳过，不会重复下载）
+        base_needed = True
         for sel, ver in picked:
             msgs.append(self._install_one(sel, ver, mcver, pd, first=first,
                                           base_needed=base_needed, multi=multi))
