@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "151"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "152"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -66,7 +66,10 @@ def gv_span_text(vers, mc_min=None, mc_max=None):
     """把"支持的游戏版本"压成一句话：
     覆盖到最老~最新 → 全版本；一直升到最新 → "最低 ~"；一路降最老 → "~ 最高"；中间一段 → "最低 ~ 最高"。
     """
-    vs = [str(v) for v in (vers or []) if re.match(r"^\d+\.\d+", str(v).strip())]
+    _BAD_GV = ("snapshot", "-pre", "-rc", "-alpha", "-beta")
+    raw = [str(v).strip() for v in (vers or []) if re.match(r"^\d+\.\d+", str(v).strip())]
+    # 快照号（1.21-Snapshot / 26.4-snapshot-10）不参与区间端点，否则会冒出 "1.21-Snapshot ~"
+    vs = [v for v in raw if not any(b in v.lower() for b in _BAD_GV)] or raw
     if not vs:
         return "全版本"
     adv = sorted(vs, key=gv_sort_key, reverse=True)
@@ -5019,13 +5022,18 @@ class ContentDetail:
         pages = max(1, (total + self.per - 1) // self.per)
         self.page = min(max(1, self.page), pages)
         start = (self.page - 1) * self.per
+        try:
+            mc_min, mc_max = self.app._mc_gv_bounds()
+        except Exception:  # noqa: BLE001
+            mc_min, mc_max = None, None
         for v in rows[start:start + self.per]:
             row = tk.Frame(self._inner, bg=PANEL, highlightbackground=PANEL2, highlightthickness=1)
             row.pack(fill="x", pady=3)
             text = tk.Frame(row, bg=PANEL)
             text.pack(side="left", fill="both", expand=True, padx=10, pady=6)
-            gvs = [str(g) for g in v.get("game_versions", []) if str(g).strip() and str(g).strip()[0].isdigit()]
-            gv = gvs[0] if gvs else "?"  # 行里显示原始版本号（26.4-snapshot-10），不归一
+            gvs = [str(g) for g in v.get("game_versions", [])]
+            # 行标题用这个文件实际适配的版本区间（PCL 详情页同款），不再拿列表里第一个快照号冒充
+            gv = gv_span_text(gvs, mc_min, mc_max)
             loaders = v.get("loaders", [])
             loader_label = content.LOADER_LABELS.get(str(loaders[0]).lower(), loaders[0]) if loaders else "原版"
             vnum = v.get("version_number", "")
