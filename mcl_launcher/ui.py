@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "157"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "159"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -228,7 +228,7 @@ class ProgressDialog:
             pct = min(100.0, float(done) * 100.0 / float(total))
             self.bar.config(mode="determinate", maximum=100)
             self.bar["value"] = pct
-            self.pct_var.set(f"{pct:.1f}%    {human_size(done)} / {human_size(total)}")
+            self.pct_var.set(f"已下载: {human_size(done)} / 共 {human_size(total)}   {pct:.1f}%")
         self.top.after(0, lambda: self._safe(_do))
 
     def set_overall(self, pct, text=None):
@@ -3408,7 +3408,7 @@ class MCLApp:
             pd.close()
             messagebox.showerror("下载失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
             return
-        done = lambda _: self._download_done(pd, f"版本 {vid} 下载完成", goto_loader, vid)  # noqa: E731
+        done = lambda _: self._download_done(pd, f"版本 {vid} 下载完成", goto_loader, vid, silent=True)  # noqa: E731
         q = run_async(lambda: install.ensure_version(vj, lambda m, d, t: (pd.set_text(m), pd.set(d, t))),
                       on_done=done,
                       on_error=lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
@@ -3429,7 +3429,7 @@ class MCLApp:
             pass
         return False
 
-    def _download_done(self, pd, msg, goto_loader=False, vid=None, open_dir=None, open_file=None):
+    def _download_done(self, pd, msg, goto_loader=False, vid=None, open_dir=None, open_file=None, silent=False):
         try:
             pd.close()
         except Exception:  # noqa: BLE001
@@ -3443,6 +3443,11 @@ class MCLApp:
                 self.show_page("loader")
             except Exception:  # noqa: BLE001
                 pass
+        # 下载游戏：完成即关掉下载窗口、不弹提示，直接回到界面
+        if silent:
+            self._dl_release()
+            self._refresh_statuses()
+            return
         # 先打开文件夹（/select 选中文件），再弹完成提示，避免对话框把窗口挡在前面
         opened = False
         if open_file:
