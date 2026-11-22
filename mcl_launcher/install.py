@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """MCL 启动器 - 游戏版本安装与启动命令构建"""
+import hashlib
 import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -742,3 +745,88 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
 
     cmd = [java_exe] + jvm + [vj.get("mainClass", "net.minecraft.client.main.Main")] + game_args
     return [c for c in cmd if c != ""]
+
+
+# ---------------------------------------------------------------- 老版 Forge 安装器
+def forge_installer_supports_client(java_exe: str, jar: Path, timeout: int = 90) -> bool:
+    """探测 Forge installer 是否支持 --installClient。
+    1.12.2 早期的安装器（如 14.23.5.2807）只支持 --extract，传 --installClient 会
+    直接报 UnrecognizedOptionException。"""
+    try:
+        p = subprocess.run([java_exe, "-jar", str(jar), "--help"], capture_output=True,
+                           text=True, timeout=timeout, creationflags=0x08000000)
+    except Exception:  # noqa: BLE001
+        return False
+    out = (p.stdout or "") + (p.stderr or "")
+    return "--installClient" in out
+
+
+def install_forge_legacy(java_exe: str, jar: Path, mcver: str, forge_ver: str,
+                         progress=None, timeout: int = 600) -> str:
+    """老版 Forge 安装器手工安装：--extract 出 universal jar，再用安装器里的
+    install_profile.json（versionInfo）生成版本 json。
+    返回生成的原始版本 id；UI 之后会改名并合并父版本为独立 json。"""
+    pdir = paths.cache_dir() / f"forge-extract-{mcver}-{forge_ver}"
+    if pdir.exists():
+        shutil.rmtree(pdir, ignore_errors=True)
+    pdir.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress("正在解包 Forge 安装器…")
+    args = [java_exe, "-jar", str(jar), "--extract", str(pdir)]
+    p = subprocess.run(args, cwd=str(pdir), capture_output=True, text=True,
+                       timeout=timeout, creationflags=0x08000000)
+    if p.returncode != 0:
+        args = [java_exe, "-jar", str(jar), "--extract"]
+        p = subprocess.run(args, cwd=str(pdir), capture_output=True, text=True,
+                           timeout=timeout, creationflags=0x08000000)
+    if p.returncode != 0:
+        tail = ((p.stdout or "") + (p.stderr or ""))[-300:]
+        raise RuntimeError(f"解包 Forge 安装器失败（退出码 {p.returncode}）：{tail}")
+    uni = None
+    for f in sorted(pdir.rglob("*.jar")):
+        if "installer" in f.name.lower():
+            continue
+        uni = f
+        break
+    if uni is None or not zipfile.is_zipfile(uni):
+        raise RuntimeError("Forge 安装器里没有解出 universal jar")
+    # install_profile.json 内含完整 versionInfo（mainClass / 启动参数 / 库列表）
+    with zipfile.ZipFile(jar) as z:
+        if "install_profile.json" not in z.namelist():
+            raise RuntimeError("Forge 安装器缺少 install_profile.json，无法自动安装")
+        profile = json.loads(z.read("install_profile.json").decode("utf-8"))
+    vinfo = profile.get("versionInfo") or {}
+    if not vinfo.get("libraries"):
+        raise RuntimeError("install_profile.json 里没有版本库列表，无法自动安装")
+    # universal jar 落到 maven 路径（Forge 安装器装完就是这个文件名）；
+    # 路径里的版本必须是完整版 1.12.2-14.23.5.2807，不能只写 14.23.5.2807
+    full = f"{mcver}-{forge_ver}"
+    for lib in vinfo["libraries"]:
+        if (lib.get("name") or "").startswith("net.minecraftforge:forge:"):
+            parts = lib["name"].split(":")
+            if len(parts) >= 3 and parts[2]:
+                full = parts[2]
+            break
+    rel = f"net/minecraftforge/forge/{full}/forge-{full}.jar"
+    dest = paths.libraries_dir() / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(str(uni), str(dest))
+    sha1 = hashlib.sha1(dest.read_bytes()).hexdigest()
+    size = dest.stat().st_size
+    for lib in vinfo["libraries"]:
+        if (lib.get("name") or "").startswith("net.minecraftforge:forge:"):
+            lib.pop("url", None)
+            lib.pop("checksums", None)
+            lib["downloads"] = {"artifact": {"path": rel, "url": "", "sha1": sha1,
+                                            "size": size}}
+    raw_id = vinfo.get("id") or f"{mcver}-forge{forge_ver}"
+    vinfo["id"] = raw_id
+    vinfo.setdefault("inheritsFrom", mcver)
+    if vinfo.get("jar") is None:
+        vinfo.pop("jar", None)
+    vdir = paths.versions_dir() / raw_id
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / f"{raw_id}.json").write_text(
+        json.dumps(vinfo, ensure_ascii=False, indent=2), encoding="utf-8")
+    shutil.rmtree(pdir, ignore_errors=True)
+    return raw_id

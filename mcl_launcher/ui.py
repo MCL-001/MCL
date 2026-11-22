@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "161"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "162"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -2065,8 +2065,16 @@ class MCLApp:
             jar = cache / f"forge-{ver}-installer.jar"
             pd.set_text("正在下载 Forge 安装器…")
             net.download(url, jar)
-            pd.set_text("正在安装…")
-            cmd = [java_exe, "-jar", str(jar), "--installClient", root_dir]
+            if install.forge_installer_supports_client(java_exe, jar):
+                pd.set_text("正在安装…")
+                cmd = [java_exe, "-jar", str(jar), "--installClient", root_dir]
+            else:
+                # 1.12.2 早期的 Forge 安装器没有 --installClient（传了会报
+                # UnrecognizedOptionException），改用解包 install_profile 手工安装
+                pd.set_text("旧版 Forge 安装器，正在解包…")
+                install.install_forge_legacy(java_exe, jar, mcver, ver,
+                                             progress=lambda m: pd.set_text(m))
+                cmd = None
         elif sel == "neoforge":
             url = f"https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/{ver}/neoforge-{ver}-installer.jar"
             jar = cache / f"neoforge-{ver}-installer.jar"
@@ -2088,9 +2096,11 @@ class MCLApp:
             net.download(url, jar)
             pd.set_text("正在启动 LiteLoader 安装窗口…")
             cmd = [java_exe, "-jar", str(jar)]
-        proc = subprocess.run(cmd, timeout=900, capture_output=True, text=True,
-                              creationflags=0x08000000)  # CREATE_NO_WINDOW
-        if proc.returncode != 0:
+        proc = None
+        if cmd:
+            proc = subprocess.run(cmd, timeout=900, capture_output=True, text=True,
+                                  creationflags=0x08000000)  # CREATE_NO_WINDOW
+        if proc is not None and proc.returncode != 0:
             tail = (proc.stdout or "")[-300:] + (proc.stderr or "")[-300:]
             raise RuntimeError(f"安装失败（退出码 {proc.returncode}）：{tail}")
         # 3. 独立版本收尾（对齐 PCL2：加载器版本自带原版 jar；
@@ -5136,6 +5146,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
