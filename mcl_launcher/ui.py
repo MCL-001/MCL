@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "154"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "155"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -3064,7 +3064,6 @@ class MCLApp:
                 if h.get("author"):
                     tk.Label(head, text="作者: " + h.get("author", ""), font=(FONT, 8), fg=FG_DIM,
                              bg=PANEL, anchor="w").pack(fill="x")
-                ttk.Button(row0, text="下载", command=lambda h=h: self._download_card(key, h)).pack(side="right")
                 loaders_shown = [content.LOADER_LABELS.get(t, t) for t in h.get("loaders", []) if t in KNOWN_LOADERS]
                 if loaders_shown:
                     tags = " / ".join(loaders_shown)
@@ -3097,7 +3096,7 @@ class MCLApp:
                     self._bind_card_click(card, key, h)
                 else:
                     card.configure(cursor="hand2")
-                    self._bind_card_click(card, key, h, msg="该条目暂无详情数据，请使用右侧「下载」按钮")
+                    self._bind_card_click(card, key, h, msg="该条目暂无详情数据，无法安装")
         # 分页状态
         pv = self.page_prev.get(key)
         pn = self.page_next.get(key)
@@ -3297,6 +3296,7 @@ class MCLApp:
             vinfo = content.modrinth_pick_version(hit["project_id"], game_versions=gvs, loaders=loaders)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"获取下载信息失败：{e}", parent=self._visible_parent())
+            self._dl_release()
             return
         ver = str(vinfo.get("version_number") or "").strip()
         self._download_to((f"{label} {ver}" if ver else label), dest_dir, vinfo.get("url", ""),
@@ -3307,12 +3307,14 @@ class MCLApp:
         """统一出口：先弹 Windows「保存」对话框（目录/文件名已预填），玩家点「保存」才下载。"""
         if not url:
             messagebox.showerror("错误", f"{name} 没有可用的下载地址", parent=self._visible_parent())
+            self._dl_release()
             return
         filename = net.sanitize_filename(filename or "download.jar")
         default = Path(dest_dir) / filename
         chosen = self._ask_save_path(dest_dir, filename)
         if not chosen:
             self.set_status("已取消下载")
+            self._dl_release()
             return
         out = str(chosen)
         target_dir = str(Path(chosen).parent)
@@ -3354,7 +3356,14 @@ class MCLApp:
         return None
 
     def _visible_parent(self):
-        """弹窗父窗口：启动界面存在时用启动界面，否则用主窗口（避免弹到隐藏窗口上卡死主线程）。"""
+        """弹窗父窗口：下载/安装进行中优先挂在详情页上（详情页始终留在最前，不被主窗口顶掉）；
+        否则有启动界面用启动界面，最后回落到主窗口。"""
+        w = getattr(self, "_dl_win", None)
+        try:
+            if w is not None and w.winfo_exists():
+                return w
+        except Exception:  # noqa: BLE001
+            pass
         try:
             sp = getattr(self, "splash", None)
             if sp is not None and sp.top.winfo_exists():
@@ -3362,6 +3371,18 @@ class MCLApp:
         except Exception:  # noqa: BLE001
             pass
         return self.root
+
+    def _dl_release(self):
+        """下载/安装收尾：解除详情页绑定并把它提回最前。窗口本身不关闭，仍停在原详情页。"""
+        w = getattr(self, "_dl_win", None)
+        self._dl_win = None
+        try:
+            if w is not None and w.winfo_exists():
+                w.deiconify()
+                w.lift()
+                w.focus_force()
+        except Exception:  # noqa: BLE001
+            pass
 
     # ================================================================ 下载
     def download_selected_version(self, key):
@@ -3431,6 +3452,8 @@ class MCLApp:
         if opened:
             msg = msg + "\n\n已在资源管理器中打开所在文件夹。"
         messagebox.showinfo("完成", msg, parent=self._visible_parent())
+        # 从详情页发起的安装/下载：提示关掉后详情页仍留在最前，不退出、不关闭
+        self._dl_release()
         self._refresh_statuses()
 
     def _download_err(self, pd, title, e):
@@ -3440,6 +3463,7 @@ class MCLApp:
             pass
         self.set_status(f"{title}: {e}")
         messagebox.showerror(title, str(e), parent=self._visible_parent())
+        self._dl_release()
 
     def _resolve_mod_version_dir(self, gamever, loader_key=None):
         """模组落点必须是「这个游戏版本 + 这个加载器」的目录，不能瞎猜：
@@ -3527,7 +3551,7 @@ class MCLApp:
         self._download_hit(key, hit, name, dest_dir, loaders, gamever)
 
     # ================================================================ 整合包
-    def _install_modpack_hit(self, hit, loaders=None):
+    def _install_modpack_hit(self, hit, loaders=None, fileinfo=None):
         name = hit.get("title", "")
         if not messagebox.askokcancel(
                 "安装整合包",
@@ -3535,13 +3559,14 @@ class MCLApp:
                 f"模组较多时需要等待；完成后可在整合包分栏启动。",
                 parent=self._visible_parent()):
             self.set_status("已取消安装")
+            self._dl_release()
             return
         pd = ProgressDialog(self._visible_parent(), f"安装整合包 {name}", "正在下载整合包…")
 
         def work():
             cache = paths.mcl_dir() / "cache" / "packs"
             cache.mkdir(parents=True, exist_ok=True)
-            vinfo = content.modrinth_pick_version(hit["project_id"], loaders=loaders)
+            vinfo = fileinfo or content.modrinth_pick_version(hit["project_id"], loaders=loaders)
             pack_file = cache / net.sanitize_filename(vinfo["filename"])
             net.download(vinfo["url"], pack_file, sha1=vinfo.get("sha1"),
                          progress=lambda d, t: (pd.set_text(f"下载整合包 {d // 1048576}MB"), pd.set(d, t)))
@@ -3560,6 +3585,7 @@ class MCLApp:
             self._build_instances_area()
             self.set_status(f"整合包已安装: {record['name']}")
             messagebox.showinfo("安装完成", f"整合包「{record['name']}」已安装到:\n{record['dir']}\n可在整合包分栏下方启动。", parent=self._visible_parent())
+            self._dl_release()
 
         q = run_async(work, on_done=done, on_error=lambda e: self._download_err(pd, f"安装 {name} 失败", e))
         poll_queue(self.root, q, done, lambda e: self._download_err(pd, f"安装 {name} 失败", e))
@@ -5052,6 +5078,19 @@ class ContentDetail:
 
     def _dl(self, v):
         name = (v.get("filename") or v.get("version_number") or "download")
+        # 从详情页发起：保存框/进度/提示都挂在详情页上，装完回到这一页，窗口不关
+        self.app._dl_win = self.top
+        try:
+            self.top.lift()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.key == "modpack":
+            self.app._install_modpack_hit(
+                self.hit,
+                fileinfo={"url": v.get("url", ""),
+                          "filename": v.get("filename") or "pack.mrpack",
+                          "sha1": v.get("sha1")})
+            return
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
