@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "156"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "157"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -5066,9 +5066,9 @@ class ContentDetail:
             vnum = v.get("version_number", "")
             preview = "预览版" if any(k in vnum.lower() for k in ("preview", "beta", "alpha", "rc")) else ""
             head = f"{loader_label} {gv}"
-            # 筛了具体版本时把该版本写在前面：文件支持的是整个区间，只显示区间会让人以为筛错了
-            if self.filter != "全部" and gv.strip() != self.filter:
-                head = f"{loader_label} {self.filter} · 支持 {gv}"
+            # 筛了具体版本：只写这个版本（每个文件对应自己的版本，不再压成区间）
+            if self.filter != "全部":
+                head = f"{loader_label} {self.filter}"
             tk.Label(text, text=f"{head}{(' ' + preview) if preview else ''}",
                      font=(FONT, 10, "bold"), fg=FG, bg=PANEL, anchor="w").pack(fill="x")
             tk.Label(text, text=f"{vnum}  ·  {v.get('date', '')}", font=(FONT, 8), fg=FG_DIM, bg=PANEL, anchor="w").pack(fill="x")
