@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "149"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "150"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -2899,8 +2899,8 @@ class MCLApp:
         ctx["cf_off"], ctx["mr_off"], ctx["done"] = res["cf_off"], res["mr_off"], res["done"]
         if res.get("err_cf"):
             self.set_status(f"CurseForge 加载失败({res['err_cf']})")
-        hits = list(self.results.get(key, [])) + list(res["hits"])
-        hits.sort(key=lambda h: -(h.get("downloads") or 0))
+        old = list(self.results.get(key, []))
+        hits = self._merge_hits(old + list(res["hits"]))
         self.results[key] = hits
         self._cache_put(key, ctx)
         self._render_content_cards(key)
@@ -2972,7 +2972,46 @@ class MCLApp:
         q = run_async(work)
         poll_queue(self.root, q, done, failed)
 
+    @staticmethod
+    def _norm_title(t):
+        t = str(t or "").lower()
+        t = re.sub(r"\([^)]*\)|（[^）]*）", "", t)  # 去掉 "(JEI)" 这类后缀再比
+        return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", t)
+
+    def _merge_hits(self, hits):
+        """同一项目在 Modrinth 与 CurseForge 各一条：并成一张卡，下载量取两边总和，
+        整个列表按总下载量降序（PCL 的热度顺序）。
+        只在「跨平台」且标题归一化后完全一致时才合并，同平台同名不同项目不并。"""
+        out, by_pid, by_title = [], {}, {}
+        for h in hits:
+            src = h.get("source") or ""
+            pid = str(h.get("project_id") or "")
+            key = (src, pid)
+            if pid and key in by_pid:
+                continue  # 同一平台同一条重复出现
+            nt = self._norm_title(h.get("title"))
+            twin = by_title.get(nt) if (nt and len(nt) >= 5) else None
+            if twin is not None and twin.get("source") != src:
+                twin["downloads"] = (twin.get("downloads") or 0) + (h.get("downloads") or 0)
+                if src not in twin["sources"]:
+                    twin["sources"].append(src)
+                twin["source_projects"][src] = h.get("project_id")
+                if pid:
+                    by_pid[key] = twin
+                continue
+            card = dict(h)
+            card["sources"] = list(h.get("sources") or [src])
+            card["source_projects"] = dict(h.get("source_projects") or {src: h.get("project_id")})
+            out.append(card)
+            if pid:
+                by_pid[key] = card
+            if nt and len(nt) >= 5 and nt not in by_title:
+                by_title[nt] = card
+        out.sort(key=lambda h: -(h.get("downloads") or 0))
+        return out
+
     def _content_done(self, key, hits, quiet=False):
+        hits = self._merge_hits(hits)
         self.results[key] = hits
         ps = self.page_state.get(key)
         if ps:
@@ -3077,7 +3116,9 @@ class MCLApp:
                          anchor="w", justify="left").pack(fill="x", padx=64, pady=(2, 0))
                 row3 = tk.Frame(card, bg=PANEL)
                 row3.pack(fill="x", padx=64, pady=(2, 8))
-                src_label = "CurseForge" if h.get("source") == "curseforge" else "Modrinth"
+                srcs = h.get("sources") or [h.get("source")]
+                src_label = " + ".join("CurseForge" if s == "curseforge" else "Modrinth"
+                                       for s in srcs if s)
                 info = f"↓{human_num(h.get('downloads', 0))}  ↑{human_time(h.get('date', ''))}   {src_label}"
                 tk.Label(row3, text=info, font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="right")
                 # 卡片构建完成后统一绑定：点任意位置打开详情（此前绑定过早，子组件未建好导致点标题/描述无反应）

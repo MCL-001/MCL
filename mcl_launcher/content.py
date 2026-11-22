@@ -607,7 +607,13 @@ def curseforge_project_versions(api_key: str, project_id, limit: int = 500, page
         for f in rows:
             gvs = f.get("gameVersions") or []
             loaders = [x for x in gvs if x.lower() in _CURSE_LOADER_MAP]
+            fid = f.get("id")
+            fname = f.get("fileName") or "download"
             url = f.get("downloadUrl") or f.get("fileUrl") or ""
+            if not url and fid:
+                # 作者关了第三方分发时镜像不给 downloadUrl，用 fileId 拼 CDN 直链（PCL2 同款规则）
+                url = ("https://mediafilez.forgecdn.net/files/"
+                       f"{int(fid) // 1000}/{int(fid) % 1000}/{urllib.parse.quote(fname)}")
             if not url:
                 continue
             out.append({
@@ -615,7 +621,7 @@ def curseforge_project_versions(api_key: str, project_id, limit: int = 500, page
                 "game_versions": gvs,
                 "loaders": loaders,
                 "url": _cf_cdn(url),
-                "filename": f.get("fileName", "download"),
+                "filename": fname,
                 "sha1": None,
                 "date": (f.get("fileDate") or "")[:10],
             })
