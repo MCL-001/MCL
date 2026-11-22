@@ -203,6 +203,11 @@ def lib_download_info(lib: dict):
     p = lib_path(lib)
     if art.get("url"):
         return art.get("url"), art.get("sha1"), p
+    dl = lib.get("downloads") or {}
+    # 像 1.12.2 的 net.java.jinput:jinput-platform:2.0.5 只有 classifiers（原生库），
+    # 根本没有主 jar；不去拼地址硬下，交给 ensure_natives 处理，否则一定 404
+    if not art and (dl.get("classifiers") or lib.get("natives")):
+        return None, None, None
     name = lib.get("name", "")
     parts = name.split(":")
     base = lib.get("url") or ""
