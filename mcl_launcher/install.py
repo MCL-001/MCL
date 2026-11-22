@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import zipfile
 from pathlib import Path
 
 from . import net, paths
@@ -199,46 +200,110 @@ def lib_artifact(lib: dict) -> dict:
 
 def lib_download_info(lib: dict):
     art = lib_artifact(lib)
-    if art:
-        return art.get("url"), art.get("sha1"), lib_path(lib)
-    # 老版本库：只有顶层 url，按 name 推导路径
-    url = lib.get("url")
-    if url:
-        p = lib_path(lib)
-        return url.rstrip("/") + "/" + p.rsplit("/", 1)[-1], None, p
-    return None, None, None
+    p = lib_path(lib)
+    if art.get("url"):
+        return art.get("url"), art.get("sha1"), p
+    name = lib.get("name", "")
+    parts = name.split(":")
+    base = lib.get("url") or ""
+    if not base and len(parts) >= 3:
+        g = parts[0]
+        if g.startswith("net.fabricmc"):
+            base = "https://maven.fabricmc.net"
+        elif g.startswith("org.quiltmc"):
+            base = "https://maven.quiltmc.org/repository/release"
+        elif g.startswith(("com.mojang", "net.minecraft", "org.lwjgl", "it.unimi",
+                           "com.google", "org.apache", "commons-", "io.netty")):
+            base = "https://libraries.minecraft.net"
+        else:
+            base = "https://libraries.minecraft.net"
+    if not base:
+        return None, art.get("sha1"), None
+    # 注意：老式 json 的 url 只是仓库根，必须拼完整 group/artifact/version 路径
+    # （此前只拼文件名，fabric 的 sponge-mixin 因此 404）
+    return base.rstrip("/") + "/" + p, art.get("sha1"), p
+
+
+def _lib_verified_cache() -> dict:
+    p = paths.libraries_dir() / ".mcl_verified.json"
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _lib_verified_save(d: dict) -> None:
+    try:
+        p = paths.libraries_dir() / ".mcl_verified.json"
+        tmp = p.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(tmp, p)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _jar_ok(path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=None) -> Path:
     url, sha1, rel = lib_download_info(lib)
-    if not url:
+    if not rel:
         return None
     dest = paths.libraries_dir() / rel
+    size = (lib_artifact(lib) or {}).get("size")
+    ck = rel.replace("\\", "/")
+    cache = _lib_verified_cache()
     if dest.exists():
-        # 快速路径：先比大小（sha1 要读整个文件，117 个库累计几百 MB，启动会明显变慢）
-        size = (lib_artifact(lib) or {}).get("size")
         try:
             st = dest.stat()
         except OSError:
             st = None
         if st is not None and st.st_size > 0:
-            if size and st.st_size == size:
+            rec = cache.get(ck)
+            # 1) 上次校验过、大小与时间都没变：直接放行（自检仍保持几十毫秒）
+            if rec and rec[0] == st.st_size and rec[1] == int(st.st_mtime):
                 return dest
-            if not size and not sha1:
+            # 2) 有 sha1 才算数：大小对得上但内容坏（fastutil 就是这种）能靠这步抓出来
+            if sha1:
+                if net.sha1_of(dest).lower() == sha1.lower():
+                    cache[ck] = [st.st_size, int(st.st_mtime)]
+                    _lib_verified_save(cache)
+                    return dest
+            # 3) 没 sha1：大小一致时再验一次 jar 结构
+            elif (not size or st.st_size == size) and _jar_ok(dest):
+                cache[ck] = [st.st_size, int(st.st_mtime)]
+                _lib_verified_save(cache)
                 return dest
-        if sha1 and st is not None and net.sha1_of(dest).lower() == sha1.lower():
-            return dest
         try:
             dest.unlink()
         except OSError:
             pass
+    if not url:
+        return None
     # 主站失败时回退 BMCLAPI 镜像(按路径拼)
     urls = [url]
     urls.append(BMCL + "/libraries/" + rel.replace("\\", "/"))
     last = None
     for u in urls:
         try:
-            return net.download(u, dest, sha1=sha1, progress=progress)
+            r = net.download(u, dest, sha1=sha1, progress=progress)
+            if not sha1 and not _jar_ok(dest):
+                raise RuntimeError("下载的库文件损坏")
+            try:
+                st = dest.stat()
+                cache[ck] = [st.st_size, int(st.st_mtime)]
+                _lib_verified_save(cache)
+            except OSError:
+                pass
+            return r
         except Exception as e:  # noqa: BLE001
             last = e
             log.warning("库下载失败 %s -> %s", u, e)
