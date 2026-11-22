@@ -171,7 +171,7 @@ def cfwidget_project(slug: str) -> dict:
         "author": author,
         "downloads": (data.get("downloads") or {}).get("total", 0),
         "loaders": [],
-        "versions": [str(v) for v in (data.get("versions") or [])][:6],
+        "versions": [str(v) for v in (data.get("versions") or [])],
         "game_versions": [str(v) for v in (data.get("versions") or [])],
         "project_type": "mod",
         "date": (data.get("created_at") or "")[:10],
@@ -221,7 +221,7 @@ def modrinth_search(query: str, ptype: str, game_versions=None, loaders=None,
                 "author": (h.get("author") or ""),
                 "downloads": h.get("downloads", 0),
                 "loaders": h.get("display_categories") or h.get("categories") or [],
-                "versions": (h.get("versions") or [])[:3],
+                "versions": [str(v) for v in (h.get("versions") or [])],
                 "icon_url": h.get("icon_url", ""),
                 "project_type": h.get("project_type", ptype),
                 "date": h.get("date_created", "")[:10],
@@ -436,6 +436,10 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
 
 
 # ---------------------------------------------------------------- CurseForge(可选，需 API 密钥)
+# CF 的 modLoader 枚举 → 启动器内部加载器 key
+CF_MODLOADER = {1: "forge", 2: "cauldron", 3: "liteloader", 4: "fabric", 5: "quilt", 6: "neoforge"}
+
+
 def curse_search(api_key: str, query: str, ptype: str, game_version: str = "",
                  limit: int = 25, offset: int = 0) -> list:
     """CurseForge 全文搜索：有密钥走官方 API，无密钥走 PCL 同款镜像（同样能全文搜索）。
@@ -473,14 +477,24 @@ def curse_search(api_key: str, query: str, ptype: str, game_version: str = "",
             raise
         rows = data.get("data", [])
         for m in rows:
+            # 搜索结果里的 latestFilesIndexes 带着每个文件的 gameVersion / modLoader，
+            # 项目支持的游戏版本、可用加载器都从它聚合，卡片上就能显示完整版本而不是"全版本"
+            gvs, ldrs = [], []
+            for fi in (m.get("latestFilesIndexes") or []):
+                g = str(fi.get("gameVersion") or "").strip()
+                if g and g not in gvs:
+                    gvs.append(g)
+                lk = CF_MODLOADER.get(fi.get("modLoader"))
+                if lk and lk in LOADER_LABELS and lk not in ldrs:
+                    ldrs.append(lk)
             out.append({
                 "project_id": m.get("id"),
                 "title": m.get("name", ""),
                 "description": (m.get("summary") or "")[:180],
                 "author": (m.get("authors") or [{}])[0].get("name", ""),
                 "downloads": m.get("downloadCount", 0),
-                "loaders": [],
-                "versions": [],
+                "loaders": ldrs,
+                "versions": gvs,
                 "project_type": ptype,
                 "date": (m.get("dateModified") or "")[:10],
                 "source": "curseforge",

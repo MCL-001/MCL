@@ -6,6 +6,7 @@ import os
 import base64
 import io
 import queue
+import re
 import shutil
 import threading
 import time
@@ -34,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "147"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "148"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -53,6 +54,12 @@ def human_num(n):
     if n >= 10000:
         return f"{n / 10000:.1f}万"
     return str(n)
+
+
+def gv_sort_key(v):
+    """游戏版本号排序键：1.21.8 > 1.20.1 > 1.10.2；数字逐段比较，认不出的排最后"""
+    nums = re.findall(r"\d+", str(v))
+    return [int(n) for n in nums] or [0]
 
 
 def human_time(date_str):
@@ -3014,14 +3021,15 @@ class MCLApp:
                 head.pack(side="left", fill="x", expand=True)
                 en = h.get("title", "")
                 zh = h.get("title_zh") or ""
-                if zh and zh != en:  # 模组/资源包/光影补了中文名：中文主标题 + 英文原名小字
-                    tk.Label(head, text=zh, font=(FONT, 11, "bold"), fg=FG,
-                             bg=PANEL, anchor="w").pack(fill="x")
-                    tk.Label(head, text=en, font=(FONT, 8), fg=FG_DIM,
-                             bg=PANEL, anchor="w").pack(fill="x")
+                if zh and zh != en:  # 模组/资源包/光影：中文名（英文原名）
+                    title_lbl = tk.Label(head, text=f"{zh}（{en}）", font=(FONT, 11, "bold"), fg=FG,
+                                         bg=PANEL, anchor="w", justify="left", wraplength=620)
                 else:
-                    tk.Label(head, text=en, font=(FONT, 11, "bold"), fg=FG,
-                             bg=PANEL, anchor="w").pack(fill="x")
+                    title_lbl = tk.Label(head, text=en, font=(FONT, 11, "bold"), fg=FG,
+                                         bg=PANEL, anchor="w", justify="left", wraplength=620)
+                title_lbl.pack(fill="x")
+                head.bind("<Configure>",
+                          lambda e, a=title_lbl: a.configure(wraplength=max(300, e.width - 12)))
                 if h.get("author"):
                     tk.Label(head, text="作者: " + h.get("author", ""), font=(FONT, 8), fg=FG_DIM,
                              bg=PANEL, anchor="w").pack(fill="x")
@@ -3039,10 +3047,22 @@ class MCLApp:
                 if desc:
                     tk.Label(card, text=desc, font=(FONT, 9), fg=FG_DIM, bg=PANEL,
                              anchor="w", justify="left", wraplength=560).pack(fill="x", padx=64)
+                raw_vers = [str(v) for v in (h.get("versions") or []) if str(v).strip()]
+                if raw_vers:
+                    adv = sorted(raw_vers, key=gv_sort_key, reverse=True)  # 新版在前
+                    shown = adv[:24]
+                    tail = f"  … 共 {len(adv)} 个" if len(adv) > 24 else f"（共 {len(adv)} 个）"
+                    # 自己按每行 8 个折行，避免依赖 wraplength 导致长版本名溢出卡片
+                    vlines = [" / ".join(shown[i:i + 8]) for i in range(0, len(shown), 8)]
+                    vlines[-1] += tail
+                    vers = "版本：" + vlines[0] + "".join("\n      " + ln for ln in vlines[1:])
+                else:
+                    vers = "版本：全版本"
+                ver_lbl = tk.Label(card, text=vers, font=(FONT, 9), fg=ACCENT, bg=PANEL,
+                                   anchor="w", justify="left")
+                ver_lbl.pack(fill="x", padx=64, pady=(2, 0))
                 row3 = tk.Frame(card, bg=PANEL)
                 row3.pack(fill="x", padx=64, pady=(2, 8))
-                vers = " / ".join(h.get("versions", [])[:3]) or "全版本"
-                tk.Label(row3, text=vers, font=(FONT, 9), fg=ACCENT, bg=PANEL).pack(side="left")
                 src_label = "CurseForge" if h.get("source") == "curseforge" else "Modrinth"
                 info = f"↓{human_num(h.get('downloads', 0))}  ↑{human_time(h.get('date', ''))}   {src_label}"
                 tk.Label(row3, text=info, font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="right")
@@ -4699,8 +4719,9 @@ class ContentDetail:
 
     @staticmethod
     def _norm_gv(gv):
-        parts = str(gv).split(".")
-        return ".".join(parts[:2]) if len(parts) >= 2 else str(gv)
+        # 1.21.8 → 1.21；26.4-snapshot-10 → 26.4（按大版本筛选，点一次管全部子版本）
+        m = re.match(r"^(\d+)\.(\d+)", str(gv).strip())
+        return f"{m.group(1)}.{m.group(2)}" if m else str(gv).strip()
 
     @staticmethod
     def _gv_sort_key(g):
@@ -4803,15 +4824,42 @@ class ContentDetail:
                 lb.bind("<Button-1>",
                         lambda e, pid=d.get("project_id", ""), ttl=dtitle: self._open_dep(pid, ttl))
 
-        # 版本过滤行
+        # 版本过滤行：全部游戏版本都列出来，超出宽度用横向滚动条（滚动条放在按钮上方）
         all_norm = sorted({self._norm_gv(g) for v in versions for g in v.get("game_versions", []) if self._is_gv(g)},
                           key=self._gv_sort_key, reverse=True)
-        filt = tk.Frame(body, bg=BG)
-        filt.pack(fill="x", pady=(10, 2))
+        vf_box = tk.Frame(body, bg=BG)
+        vf_box.pack(fill="x", pady=(10, 2))
         self._flt_var = tk.StringVar(value="全部")
+        self._vflt_canvas = tk.Canvas(vf_box, bg=BG, highlightthickness=0, height=40)
+        self._vflt_bar = ttk.Scrollbar(vf_box, orient="horizontal", command=self._vflt_canvas.xview)
+        self._vflt_canvas.configure(xscrollcommand=self._vflt_bar.set)
+        self._vflt_bar.pack(side="top", fill="x")
+        self._vflt_canvas.pack(side="top", fill="x")
+        filt = tk.Frame(self._vflt_canvas, bg=BG)
+        self._vflt_canvas.create_window((0, 0), window=filt, anchor="nw")
+        filt.bind("<Configure>", lambda e: self._vflt_canvas.configure(
+            scrollregion=self._vflt_canvas.bbox("all")))
+
+        def _vflt_wheel(e):
+            # 鼠标滚轮在版本行上直接横向滚动；Shift+滚轮同理
+            self._vflt_canvas.xview_scroll(-1 if e.delta > 0 else 1, "units")
+
+        def _vflt_drag_start(e):
+            self._vflt_canvas.scan_mark(e.x, e.y)
+
+        def _vflt_drag_move(e):
+            self._vflt_canvas.scan_dragto(e.x, e.y, gain=1)
+
+        self._vflt_canvas.bind("<Shift-MouseWheel>", _vflt_wheel)
+        self._vflt_canvas.bind("<MouseWheel>", _vflt_wheel)
+        self._vflt_canvas.bind("<Button-1>", _vflt_drag_start)
+        self._vflt_canvas.bind("<B1-Motion>", _vflt_drag_move)
         ttk.Button(filt, text="全部", command=lambda: self._set_filter("全部")).pack(side="left", padx=(0, 6))
-        for g in all_norm[:14]:
-            ttk.Button(filt, text=g, command=lambda gg=g: self._set_filter(gg)).pack(side="left", padx=3)
+        for g in all_norm:
+            btn = ttk.Button(filt, text=g, command=lambda gg=g: self._set_filter(gg))
+            btn.pack(side="left", padx=3)
+            btn.bind("<MouseWheel>", _vflt_wheel)
+            btn.bind("<Shift-MouseWheel>", _vflt_wheel)
 
         # 版本列表
         lst = tk.Frame(body, bg=BG)
@@ -4881,8 +4929,9 @@ class ContentDetail:
 
     @staticmethod
     def _is_gv(g):
-        s = str(g).strip()
-        return bool(s) and s[0].isdigit()
+        # 只认 x.y 形式（1.20.1 / 26.4-snapshot-10 都归一到大版本 1.20 / 26.4），
+        # 周快照 20w45a 这类不进筛选按钮，否则一排按钮会有几百个
+        return bool(re.match(r"^\d+\.\d+", str(g).strip()))
 
     def _filtered(self):
         if self.filter == "全部":
@@ -4903,8 +4952,8 @@ class ContentDetail:
             row.pack(fill="x", pady=3)
             text = tk.Frame(row, bg=PANEL)
             text.pack(side="left", fill="both", expand=True, padx=10, pady=6)
-            gvs = [g for g in v.get("game_versions", []) if self._is_gv(g)]
-            gv = self._norm_gv(gvs[0]) if gvs else "?"
+            gvs = [str(g) for g in v.get("game_versions", []) if str(g).strip() and str(g).strip()[0].isdigit()]
+            gv = gvs[0] if gvs else "?"  # 行里显示原始版本号（26.4-snapshot-10），不归一
             loaders = v.get("loaders", [])
             loader_label = content.LOADER_LABELS.get(str(loaders[0]).lower(), loaders[0]) if loaders else "原版"
             vnum = v.get("version_number", "")
