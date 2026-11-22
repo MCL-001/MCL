@@ -395,6 +395,16 @@ def ensure_assets(vj: dict, progress=None) -> str:
                 errs.append(str(e))
     if errs:
         raise RuntimeError(f"{len(errs)} 个资源下载失败: {errs[0]}")
+    # 下载完再复核一遍：仍有缺就直接中止启动，别让游戏带着缺口进到加载贴图阶段崩溃
+    still = []
+    for path, info, dest in missing:
+        try:
+            if not dest.exists() or (info.get("size") and dest.stat().st_size != info["size"]):
+                still.append(path)
+        except OSError:
+            still.append(path)
+    if still:
+        raise RuntimeError(f"{len(still)} 个游戏资源文件仍缺失（如 {still[0]}），请检查网络或磁盘后重试")
     return index_id
 
 
