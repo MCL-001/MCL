@@ -583,28 +583,43 @@ def curseforge_project_detail(api_key: str, project_id) -> dict:
 _CURSE_LOADER_MAP = {x.lower(): x for x in ("Fabric", "Forge", "NeoForge", "Quilt", "LiteLoader", "OptiFine")}
 
 
-def curseforge_project_versions(api_key: str, project_id) -> list:
-    """获取 CurseForge 项目文件列表（版本行数据；有密钥官方 API，无密钥走镜像）。"""
+def curseforge_project_versions(api_key: str, project_id, limit: int = 500, page: int = 100) -> list:
+    """获取 CurseForge 项目文件列表（版本行数据；有密钥官方 API，无密钥走镜像）。
+    并发拉前 limit 条（单页最多 100）：只拉首页的话，JEI 这种上千文件的项目会显得"版本很少"。"""
     base, hdr = _cf_target(api_key)
-    data = net.get_json(f"{base}/mods/{project_id}/files?pageSize=100&sortField=1&sortOrder=desc",
-                        timeout=30, headers=hdr)
+    pages = max(1, (limit + page - 1) // page)
+
+    def fetch(i):
+        try:
+            d = net.get_json(
+                f"{base}/mods/{project_id}/files?pageSize={page}&index={i * page}"
+                f"&sortField=1&sortOrder=desc", timeout=30, headers=hdr)
+            return d.get("data") or []
+        except Exception:  # noqa: BLE001
+            return []
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(6, pages)) as pool:
+        batches = list(pool.map(fetch, range(pages)))
+
     out = []
-    for f in data.get("data") or []:
-        gvs = f.get("gameVersions") or []
-        loaders = [x for x in gvs if x.lower() in _CURSE_LOADER_MAP]
-        url = f.get("downloadUrl") or f.get("fileUrl") or ""
-        if not url:
-            continue
-        out.append({
-            "version_number": f.get("displayName") or f.get("fileName", ""),
-            "game_versions": gvs,
-            "loaders": loaders,
-            "url": _cf_cdn(url),
-            "filename": f.get("fileName", "download"),
-            "sha1": None,
-            "date": (f.get("fileDate") or "")[:10],
-        })
-    return out
+    for rows in batches:
+        for f in rows:
+            gvs = f.get("gameVersions") or []
+            loaders = [x for x in gvs if x.lower() in _CURSE_LOADER_MAP]
+            url = f.get("downloadUrl") or f.get("fileUrl") or ""
+            if not url:
+                continue
+            out.append({
+                "version_number": f.get("displayName") or f.get("fileName", ""),
+                "game_versions": gvs,
+                "loaders": loaders,
+                "url": _cf_cdn(url),
+                "filename": f.get("fileName", "download"),
+                "sha1": None,
+                "date": (f.get("fileDate") or "")[:10],
+            })
+    return out[:limit]
 
 
 def safe_instance_name(s: str) -> str:
