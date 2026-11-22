@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "159"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "160"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -4527,7 +4527,8 @@ class VersionSettings:
 
         bottom = tk.Frame(tab, bg=PANEL)
         bottom.pack(fill="x", padx=16, pady=6)
-        tk.Button(bottom, text="禁用 / 启用", command=self._toggle_mods, bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
+        tk.Button(bottom, text="禁用选中", command=lambda: self._set_mods_enabled(False), bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
+        tk.Button(bottom, text="启用选中", command=lambda: self._set_mods_enabled(True), bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         tk.Button(bottom, text="删除选中", command=self._delete_mods, bg="#3a2023", fg=ERR, relief="flat", padx=8).pack(side="left", padx=4)
         self._mods_hint = tk.Label(tab, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
 
@@ -4596,8 +4597,11 @@ class VersionSettings:
         names = self._list_mods()
         self._mod_list.delete(0, "end")
         for n in names:
-            disp = n[:-len(".jar.disabled")] + "（已禁用）" if n.endswith(".jar.disabled") else n[:-4]
+            # 直接显示真实文件名：启用是 xxx.jar，禁用是 xxx.jar（已禁用）
+            disp = n[:-len(".disabled")] + "（已禁用）" if n.endswith(".jar.disabled") else n
             self._mod_list.insert("end", disp)
+            if n.endswith(".jar.disabled"):
+                self._mod_list.itemconfig("end", foreground=FG_DIM)
         cnt = len(self._list_mods())
         self._mods_hint.config(text=f"共 {cnt} 个 Mod  ·  目录：{self._mods_dir()}")
         self._mods_hint.pack(anchor="w", padx=16, pady=(2, 6))
@@ -4624,17 +4628,45 @@ class VersionSettings:
     def _select_all(self):
         self._mod_list.selection_set(0, "end")
 
-    def _toggle_mods(self):
+    def _set_mods_enabled(self, enable):
+        """禁用：xxx.jar → xxx.jar.disabled；启用：再改回来。两个动作分开，各自只处理对应状态的文件。"""
         sel = self._selected_mods()
         if not sel:
+            messagebox.showinfo("提示", "请先在列表里选中要操作的 Mod（可按住 Ctrl 多选）", parent=self.top)
             return
         d = self._mods_dir()
+        changed = 0
+        skipped = 0
+        errors = []
         for n in sel:
-            if n.endswith(".jar.disabled"):
-                os.rename(str(d / n), str(d / n[:-len(".jar.disabled")]))
+            src = d / n
+            is_disabled = n.endswith(".jar.disabled")
+            if enable:
+                if not is_disabled:
+                    skipped += 1
+                    continue
+                dst = d / n[:-len(".disabled")]
             else:
-                os.rename(str(d / n), str(d / n + ".disabled"))
+                if is_disabled:
+                    skipped += 1
+                    continue
+                dst = d / (n + ".disabled")
+            try:
+                if dst.exists():
+                    errors.append(f"{dst.name} 已存在，先处理同名文件")
+                    continue
+                os.rename(str(src), str(dst))
+                changed += 1
+            except OSError as e:
+                errors.append(f"{n}：{e}")
         self._refresh_mods()
+        act = "启用" if enable else "禁用"
+        msg = f"已{act} {changed} 个 Mod"
+        if skipped:
+            msg += f"；{skipped} 个本来就已经是{'启用' if enable else '禁用'}状态"
+        self._mods_hint.config(text=msg + f"  ·  目录：{d}")
+        if errors:
+            messagebox.showwarning(f"{act}部分失败", "\n".join(errors[:8]), parent=self.top)
 
     def _delete_mods(self):
         sel = self._selected_mods()
