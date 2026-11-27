@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "162"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "163"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1447,6 +1447,21 @@ class MCLApp:
         self._loader_photos = {}
         self._loader_labels = {}
         self.instances = cfg.get("instances", [])
+        # 老版本装的整合包还没有对应的「版本」，补登记一下，让它们也出现在启动页版本列表
+        try:
+            changed = False
+            for inst in self.instances:
+                if inst.get("vid") or not inst.get("dir"):
+                    continue
+                if not os.path.isdir(inst["dir"]):
+                    continue
+                if self._register_modpack_version(inst):
+                    changed = True
+            if changed:
+                cfg.set("instances", self.instances)
+                cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
 
         i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
         self.root.title(f"MCL {i18n.t('正式版')} {MCL_VERSION} · MineCraftLauncher")
@@ -3566,6 +3581,117 @@ class MCLApp:
         self._download_hit(key, hit, name, dest_dir, loaders, gamever)
 
     # ================================================================ 整合包
+    def _modpack_base_version(self, mc, deps):
+        """给整合包挑一个「底下跑的版本」：优先已安装的同版本加载器版本，
+        其次同版本的其他版本，再次原版；都没装就返回 mc 本身（启动时再提示下载）。"""
+        deps = deps or {}
+        loader = ""
+        for key, label in (("fabric-loader", "fab"), ("quilt-loader", "quil"),
+                           ("forge", "forge"), ("neoforge", "neoforge"),
+                           ("liteloader", "liteloader")):
+            if deps.get(key):
+                loader = label
+                break
+        try:
+            names = [p.name for p in paths.versions_dir().iterdir() if p.is_dir()]
+        except OSError:
+            names = []
+        if mc:
+            cands = [n for n in names if n == mc or n.startswith(mc + "-")]
+            if loader:
+                hit = [n for n in cands if loader in n.lower()]
+                if hit:
+                    return sorted(hit, key=len)[0]
+            others = [n for n in cands if n != mc]
+            if others:
+                return sorted(others, key=len)[0]
+            if mc in names:
+                return mc
+            return mc
+        # 没有 minecraft 依赖（普通 zip 包）：用最后选的版本兜底
+        last = str(self.cfg.get("lastVersion") or "")
+        if last in names:
+            return last
+        return ""
+
+    def _register_modpack_version(self, record):
+        """把整合包做成一个「版本」，直接出现在启动页的版本列表里。
+        版本 json 只写继承关系 + jar，启动时游戏目录指向整合包实例目录。
+        返回版本 id；失败返回 None。"""
+        pack_dir = str(record.get("dir") or "")
+        if not pack_dir:
+            return None
+        name = (record.get("name") or Path(pack_dir).name).strip()
+        mc = (record.get("mc") or "").strip()
+        base = self._modpack_base_version(mc, record.get("deps"))
+        if not base:
+            return None
+        vid = net.sanitize_filename(name) or Path(pack_dir).name
+        vdir = paths.versions_dir()
+        n = 2
+        while True:
+            vd = vdir / vid
+            jf = vd / f"{vid}.json"
+            if not vd.exists():
+                break
+            if jf.exists():
+                try:
+                    cur = json.loads(jf.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    cur = {}
+                if str(cur.get("_mclModpackDir") or "") == pack_dir:
+                    return vid  # 之前注册过，直接复用
+            vid = f"{net.sanitize_filename(name)} ({n})"
+            n += 1
+        try:
+            vd.mkdir(parents=True, exist_ok=True)
+            vj = {
+                "id": vid,
+                "type": "release",
+                "inheritsFrom": base,
+                "jar": base,
+                "_mclModpackDir": pack_dir,
+            }
+            (vd / f"{vid}.json").write_text(
+                json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as e:
+            logging.getLogger("mcl.ui").warning("注册整合包版本失败: %s", e)
+            return None
+        # 把游戏目录记进版本设置，启动时直接用它（不走版本隔离目录）
+        p = paths.mcl_dir() / "cache" / "version_settings.json"
+        try:
+            if p.exists():
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+            else:
+                d = {}
+            if not isinstance(d, dict):
+                d = {}
+            cur = d.get(vid) or {}
+            cur["gameDir"] = pack_dir
+            d[vid] = cur
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+        except Exception:  # noqa: BLE001
+            pass
+        record["vid"] = vid
+        return vid
+
+    def _select_version_everywhere(self, vid):
+        """安装完成后把启动页选中的版本切到新装的这个。"""
+        try:
+            self._remember_version(vid)
+        except Exception:  # noqa: BLE001
+            pass
+        for holder in (getattr(self, "splash", None), self):
+            var = getattr(holder, "vid_var", None) if holder is not None else None
+            try:
+                if var is not None:
+                    var.set(vid)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _install_modpack_hit(self, hit, loaders=None, fileinfo=None):
         name = hit.get("title", "")
         if not messagebox.askokcancel(
@@ -3597,9 +3723,23 @@ class MCLApp:
             self.instances.append(record)
             self.cfg.set("instances", self.instances)
             self.cfg.save()
+            vid = self._register_modpack_version(record)
+            if vid:
+                self._select_version_everywhere(vid)
             self._build_instances_area()
             self.set_status(f"整合包已安装: {record['name']}")
-            messagebox.showinfo("安装完成", f"整合包「{record['name']}」已安装到:\n{record['dir']}\n可在整合包分栏下方启动。", parent=self._visible_parent())
+            if vid:
+                messagebox.showinfo(
+                    "安装完成",
+                    f"整合包「{record['name']}」已安装，并已加入启动页的版本列表（版本名：{vid}）。\n"
+                    f"现在直接在启动界面选它就能启动，不用再手动挑加载器版本。",
+                    parent=self._visible_parent())
+            else:
+                messagebox.showinfo(
+                    "安装完成",
+                    f"整合包「{record['name']}」已安装，但没能自动加入版本列表。\n"
+                    f"请先下载对应的游戏版本/加载器后再启动。",
+                    parent=self._visible_parent())
             self._dl_release()
 
         q = run_async(work, on_done=done, on_error=lambda e: self._download_err(pd, f"安装 {name} 失败", e))
@@ -3626,9 +3766,21 @@ class MCLApp:
         self.instances.append(record)
         self.cfg.set("instances", self.instances)
         self.cfg.save()
+        vid = self._register_modpack_version(record)
+        if vid:
+            self._select_version_everywhere(vid)
         self._build_instances_area()
         self.set_status(f"整合包已安装: {record['name']}")
-        messagebox.showinfo("安装完成", f"整合包「{record['name']}」已安装，可在整合包分栏启动。", parent=self._visible_parent())
+        if vid:
+            messagebox.showinfo(
+                "安装完成",
+                f"整合包「{record['name']}」已安装，并已加入启动页的版本列表（版本名：{vid}）。",
+                parent=self._visible_parent())
+        else:
+            messagebox.showinfo(
+                "安装完成",
+                f"整合包「{record['name']}」已安装，但没能自动加入版本列表。",
+                parent=self._visible_parent())
 
     def remove_instance(self, inst):
         if not inst:
@@ -3650,6 +3802,10 @@ class MCLApp:
 
     def launch_instance(self, inst):
         if not inst:
+            return
+        vid = str(inst.get("vid") or "")
+        if vid and (paths.versions_dir() / vid / f"{vid}.json").exists():
+            self.launch_version(vid, game_dir=inst.get("dir"))
             return
         mc = (inst.get("mc") or "").strip()
         vid = self._pick_version_for_mc(mc)
@@ -3688,7 +3844,11 @@ class MCLApp:
         vs = load_version_settings(vid)
         iso = vs.get("isolation")
         if game_dir is None:
-            if iso == "on" or (iso != "off" and self.cfg.get("versionIsolation", True)):
+            # 整合包注册成的版本：游戏目录固定为整合包实例目录
+            custom = str(vs.get("gameDir") or "").strip()
+            if custom:
+                game_dir = custom
+            elif iso == "on" or (iso != "off" and self.cfg.get("versionIsolation", True)):
                 game_dir = str(paths.version_game_dir(vid))
             else:
                 game_dir = str(paths.game_dir())
@@ -5146,6 +5306,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 

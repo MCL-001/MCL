@@ -411,7 +411,8 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
                     out.parent.mkdir(parents=True, exist_ok=True)
                     with z.open(m) as src, open(out, "wb") as dst:
                         dst.write(src.read())
-            mc = (index.get("dependencies") or {}).get("minecraft", "")
+            deps = index.get("dependencies") or {}
+            mc = deps.get("minecraft", "")
         else:
             # 普通 zip(如 CurseForge 导出包)：直接解压
             inst_name = name or pack_path.stem
@@ -430,8 +431,9 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
                 if progress:
                     progress(f"解压 {rel}", i, total)
             mc = ""
+            deps = {}
 
-    record = {"name": inst_name, "dir": str(inst_dir), "mc": mc}
+    record = {"name": inst_name, "dir": str(inst_dir), "mc": mc, "deps": deps}
     return record
 
 
