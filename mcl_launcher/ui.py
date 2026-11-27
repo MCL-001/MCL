@@ -13,7 +13,7 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
+from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simpledialog, ttk
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "165"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "166"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -837,14 +837,15 @@ class SplashScreen:
         """版本选择窗口（PCL2 风格：左侧文件夹列表，右侧版本分组列表）"""
         dlg = tk.Toplevel(self.top)
         dlg.title("版本选择")
-        dlg.geometry("880x620")
-        dlg.minsize(760, 520)
+        dlg.geometry("960x690")
+        dlg.minsize(820, 560)
         dlg.configure(bg=BG)
         dlg.transient(self.top)
         dlg.update_idletasks()
         try:
             sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
-            dlg.geometry(f"880x620+{max(0, (sw - 880) // 2)}+{max(0, (sh - 620) // 3)}")
+            w, h = 960, 690
+            dlg.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 3)}")
         except Exception:  # noqa: BLE001
             pass
         dlg.lift()
@@ -874,8 +875,11 @@ class SplashScreen:
         sb = ttk.Scrollbar(right, orient="vertical", command=self._pick_canvas.yview)
         inner = tk.Frame(self._pick_canvas, bg=PANEL)
         inner.bind("<Configure>", lambda e: self._pick_canvas.configure(scrollregion=self._pick_canvas.bbox("all")))
-        self._pick_canvas.create_window((0, 0), window=inner, anchor="nw")
+        win = self._pick_canvas.create_window((0, 0), window=inner, anchor="nw")
         self._pick_canvas.configure(yscrollcommand=sb.set)
+        # 让内容跟着画布宽度走，否则窄的 inner 会把右侧「收藏/删除/设置」顶出可视区被裁掉
+        self._pick_canvas.bind("<Configure>",
+                               lambda e: self._pick_canvas.itemconfigure(win, width=e.width))
         self._pick_canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self._pick_inner = inner
@@ -941,6 +945,12 @@ class SplashScreen:
                 vj = json.load(f)
         except Exception:  # noqa: BLE001
             pass
+        # 整合包版本/指针版本的 json 里没有库，要合并继承链才能看出它其实是 Forge 版本
+        if vj and vj.get("inheritsFrom"):
+            try:
+                vj = install.resolve_inherited(vj)
+            except Exception:  # noqa: BLE001
+                pass
         loader = ""
         if vj:
             joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
@@ -970,14 +980,8 @@ class SplashScreen:
             il = tk.Label(row, image=ph, bg=row.cget("bg"))
             il.pack(side="left", padx=(8, 0), pady=4)
             il.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
-        text = tk.Frame(row, bg=row.cget("bg"))
-        text.pack(side="left", fill="both", expand=True, padx=8, pady=4)
-        tk.Label(text, text=title, font=(FONT, 10, "bold"), fg=FG, bg=row.cget("bg"), anchor="w").pack(fill="x")
-        tk.Label(text, text=sub, font=(FONT, 8), fg=FG_DIM, bg=row.cget("bg"), anchor="w").pack(fill="x")
-        for w in (row, text):
-            w.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
-            for c in w.winfo_children():
-                c.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
+        # 右侧按钮先 pack（side="right"），先占住自己的宽度；文字区再吃掉剩下的空间。
+        # 否则长版本名会把文字区撑到超出窗口，★/删除/设置 被竖向滚动条裁掉。
         btnrow = tk.Frame(row, bg=row.cget("bg"))
         btnrow.pack(side="right", padx=6, pady=2)
         fav = "★" if load_version_settings(vid).get("favorite") else "☆"
@@ -987,6 +991,35 @@ class SplashScreen:
                   command=lambda v=vid: self._pick_delete(v)).pack(side="left", padx=1)
         tk.Button(btnrow, text="设置", font=(FONT, 9), width=4, bg=row.cget("bg"), fg=FG_DIM, relief="flat",
                   command=lambda v=vid: self._pick_settings(v)).pack(side="left", padx=1)
+        text = tk.Frame(row, bg=row.cget("bg"))
+        text.pack(side="left", fill="both", expand=True, padx=8, pady=4)
+        tlab = tk.Label(text, text=title, font=(FONT, 10, "bold"), fg=FG, bg=row.cget("bg"), anchor="w")
+        tlab.pack(fill="x")
+        tk.Label(text, text=sub, font=(FONT, 8), fg=FG_DIM, bg=row.cget("bg"), anchor="w").pack(fill="x")
+
+        def _fit(e, lab=tlab, full=title):
+            """按可用宽度把标题裁成「…」，保证右侧按钮始终完整可见。"""
+            try:
+                f = tkfont.Font(font=(FONT, 10, "bold"))
+                avail = max(40, e.width - 4)
+                if f.measure(full) <= avail:
+                    lab.configure(text=full)
+                    return
+                s = full
+                while s and f.measure(s + "…") > avail:
+                    s = s[:-1]
+                lab.configure(text=s + "…")
+            except Exception:  # noqa: BLE001
+                pass
+
+        text.bind("<Configure>", _fit)
+        for w in (row, text, tlab):
+            w.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
+        for c in row.winfo_children():
+            try:
+                c.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
+            except Exception:  # noqa: BLE001
+                pass
 
     def _pick_select(self, vid):
         self._pick_selected.set(vid)
@@ -2491,7 +2524,33 @@ class MCLApp:
             return None
 
         ttk.Button(btns, text="启动", style="Accent.TButton", command=lambda: self.launch_instance(sel_inst())).pack(pady=2)
+        ttk.Button(btns, text="设置", command=lambda: self._open_instance_settings(sel_inst())).pack(pady=2)
+        ttk.Button(btns, text="打开文件夹", command=lambda: self._open_instance_dir(sel_inst())).pack(pady=2)
         ttk.Button(btns, text="删除", command=lambda: self.remove_instance(sel_inst())).pack(pady=2)
+
+    def _open_instance_dir(self, inst):
+        if not inst or not inst.get("dir"):
+            return
+        try:
+            os.startfile(str(inst["dir"]))
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("错误", f"打不开文件夹：{e}", parent=self._visible_parent())
+
+    def _open_instance_settings(self, inst):
+        """整合包实例的版本设置：Mod 管理 / 存档都落在整合包自己的目录。"""
+        if not inst:
+            return
+        vid = str(inst.get("vid") or "")
+        if not vid or not (paths.versions_dir() / vid / f"{vid}.json").exists():
+            vid = self._register_modpack_version(inst) or ""
+            if vid:
+                self.cfg.set("instances", self.instances)
+                self.cfg.save()
+        if not vid:
+            messagebox.showwarning("提示", "这个整合包还没对应到游戏版本，请先在启动页选好底层版本。",
+                                   parent=self._visible_parent())
+            return
+        VersionSettings(self._visible_parent(), self, vid, splash=getattr(self, "splash", None))
 
     # ---------------- 设置
     def _build_settings(self):
@@ -4495,6 +4554,11 @@ class VersionSettings:
             json.dump(d, f, ensure_ascii=False, indent=1)
 
     def _game_dir(self):
+        # 整合包版本：mods/存档/截图都在整合包实例目录里（启动时 --gameDir 指的就是它），
+        # 不能按版本隔离目录去算，否则 Mod 管理会看到空文件夹
+        gd = str(self.vs.get("gameDir") or "")
+        if gd:
+            return Path(gd)
         iso = self.vs.get("isolation")
         if iso == "on":
             return paths.version_game_dir(self.vid)
@@ -4513,6 +4577,12 @@ class VersionSettings:
     def _loader(self, vj):
         if not vj:
             return None
+        # 整合包版本的 json 只是个指针（继承底层 Forge/Fabric 版本），
+        # 必须先合并继承链，才能看出它到底跑在什么加载器上
+        try:
+            vj = install.resolve_inherited(vj)
+        except Exception:  # noqa: BLE001
+            pass
         joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
         for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
                            ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
@@ -4549,6 +4619,10 @@ class VersionSettings:
         tk.Label(tab, text=self.vid, font=("Segoe UI", 16, "bold"), fg=FG, bg=PANEL).pack(anchor="w", padx=16, pady=(18, 0))
         tk.Label(tab, text=f"{ttype}  {'· ' + loader if loader else '(原版)'}",
                  font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16)
+        gd = str(self.vs.get("gameDir") or "")
+        if gd:
+            tk.Label(tab, text="整合包目录：" + gd, font=(FONT, 9), fg=FG_DIM, bg=PANEL,
+                     wraplength=780, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
 
         self._row(tab)
         tk.Label(tab, text="个性化", font=(FONT, 11, "bold"), fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(10, 2))
@@ -4561,7 +4635,7 @@ class VersionSettings:
         self._row(tab)
         tk.Label(tab, text="快捷方式", font=(FONT, 11, "bold"), fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(10, 2))
         r = self._row(tab)
-        tk.Button(r, text="版本文件夹", command=lambda: os.startfile(str(paths.versions_dir() / self.vid)), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=(16, 8), pady=4)
+        tk.Button(r, text="版本文件夹", command=lambda: os.startfile(str(self._game_dir() if gd else paths.versions_dir() / self.vid)), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=(16, 8), pady=4)
         tk.Button(r, text="存档文件夹", command=lambda: self._open_sub("saves"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
         tk.Button(r, text="截图文件夹", command=lambda: self._open_sub("screenshots"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
         tk.Button(r, text="Mods文件夹", command=lambda: self._open_sub("mods"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
@@ -4633,6 +4707,11 @@ class VersionSettings:
         if not vj:
             messagebox.showwarning("提示", "本地缺少该版本的 version json，请先在下载页重新下载此版本。", parent=self.top)
             return
+        # 整合包版本是指针 json，要先把底层版本合并进来才知道有哪些库/客户端文件
+        try:
+            vj = install.resolve_inherited(vj)
+        except Exception:  # noqa: BLE001
+            pass
         pd = ProgressDialog(self.top, f"补全文件 {self.vid}", "正在检查并补全缺失文件…")
 
         def done(_):
@@ -4657,8 +4736,14 @@ class VersionSettings:
         messagebox.showinfo("完成", "文件补全完成。", parent=self.top)
 
     def _delete_version(self):
-        if not messagebox.askyesno("删除版本", f"确定删除版本 {self.vid}？\n将移除 versions\\{self.vid} 整个文件夹，此操作不可恢复。",
-                                    parent=self.top):
+        pack_dir = str((self._version_json() or {}).get("_mclModpackDir") or "")
+        if pack_dir:
+            msg = (f"「{self.vid}」是整合包 {Path(pack_dir).name} 对应的版本。\n"
+                   f"删除后这个整合包不会再出现在启动页版本列表和整合包分栏里，"
+                   f"整合包自己的文件（mods、存档）不会动。\n\n继续？")
+        else:
+            msg = f"确定删除版本 {self.vid}？\n将移除 versions\\{self.vid} 整个文件夹，此操作不可恢复。"
+        if not messagebox.askyesno("删除版本", msg, parent=self.top):
             return
         d = paths.versions_dir() / self.vid
         try:
@@ -4666,6 +4751,17 @@ class VersionSettings:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"删除失败：{e}", parent=self.top)
             return
+        # 整合包版本的删除要连实例记录一起清掉，否则下次启动又会自动补登记回来
+        if pack_dir:
+            try:
+                insts = [i for i in (self.app.cfg.get("instances") or [])
+                         if str(i.get("dir") or "") != pack_dir]
+                self.app.cfg.set("instances", insts)
+                self.app.instances = insts
+                self.app.cfg.save()
+                self.app._build_instances_area()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             p = paths.mcl_dir() / "cache" / "version_settings.json"
             with open(p, "r", encoding="utf-8") as f:
@@ -4698,6 +4794,9 @@ class VersionSettings:
         nb.add(tab, text="设置")
         tk.Label(tab, text="这些设置只对该游戏版本生效，不影响其他版本。",
                  font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16, pady=(14, 8))
+        if self.vs.get("gameDir"):
+            tk.Label(tab, text="整合包版本固定使用整合包自己的目录（mods/存档都在里面），下面的「版本隔离」对它不生效。",
+                     font=(FONT, 9), fg=WARN, bg=PANEL, wraplength=780, justify="left").pack(anchor="w", padx=16, pady=(0, 6))
 
         def combo_row(label, key, options, vals):
             r = self._row(tab)
