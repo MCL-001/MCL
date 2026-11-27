@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "164"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "165"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1447,13 +1447,12 @@ class MCLApp:
         self._loader_photos = {}
         self._loader_labels = {}
         self.instances = cfg.get("instances", [])
-        # 老版本装的整合包还没有对应的「版本」，补登记一下，让它们也出现在启动页版本列表
+        # 老版本装的整合包还没有对应的「版本」，补登记一下，让它们也出现在启动页版本列表；
+        # 已登记过的也走一遍，好在底层版本选错（如继承了自报版本号坏掉的 Forge 构建）时就地改回来
         try:
             changed = False
             for inst in self.instances:
-                if inst.get("vid") or not inst.get("dir"):
-                    continue
-                if not os.path.isdir(inst["dir"]):
+                if not inst.get("dir") or not os.path.isdir(inst["dir"]):
                     continue
                 if self._register_modpack_version(inst):
                     changed = True
@@ -3581,9 +3580,45 @@ class MCLApp:
         self._download_hit(key, hit, name, dest_dir, loaders, gamever)
 
     # ================================================================ 整合包
-    def _modpack_base_version(self, mc, deps):
-        """给整合包挑一个「底下跑的版本」：优先已安装的同版本加载器版本，
-        其次同版本的其他版本，再次原版；都没装就返回 mc 本身（启动时再提示下载）。"""
+    def _version_forge_build(self, vid):
+        """返回 (版本名里写的 Forge build 号, 那个 forge jar 自报的 build 号)。
+        解析不到返回 (None, None)。"""
+        m = re.search(r"14\.23\.5\.(\d+)", vid or "")
+        if not m:
+            return None, None
+        want = int(m.group(1))
+        jar = None
+        lib = paths.libraries_dir() / "net" / "minecraftforge" / "forge"
+        try:
+            for d in sorted(lib.iterdir()):
+                if not d.is_dir() or f"14.23.5.{want}" not in d.name:
+                    continue
+                for f in sorted(d.glob("forge-*.jar")):
+                    if "installer" in f.name.lower():
+                        continue
+                    jar = f
+                    break
+                if jar is not None:
+                    break
+        except OSError:
+            return want, None
+        if jar is None:
+            return want, None
+        return want, install.forge_reported_build(jar)
+
+    def _is_modpack_version(self, vid):
+        jf = paths.versions_dir() / vid / f"{vid}.json"
+        try:
+            return bool(json.loads(jf.read_text(encoding="utf-8")).get("_mclModpackDir"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _modpack_base_version(self, mc, deps, hint=""):
+        """给整合包挑一个「底下跑的版本」。
+        Forge 包优先挑包名里写的那个构建（PCL 导出的包名一般带
+        14.23.5.2847 这种完整版本号），并排除自报版本号坏掉的构建——
+        比如 1.12.2 的 14.23.5.2856 会把自己报成 14.23.5.0，
+        CTM 这类要求 forge >= 2807 的模组就会拒绝加载。"""
         deps = deps or {}
         loader = ""
         for key, label in (("fabric-loader", "fab"), ("quilt-loader", "quil"),
@@ -3598,7 +3633,30 @@ class MCLApp:
             names = []
         if mc:
             cands = [n for n in names if n == mc or n.startswith(mc + "-")]
-            if loader:
+            if loader == "forge":
+                fcands = [n for n in cands if n != mc]
+                if fcands:
+                    text = " ".join([hint or "", str(deps.get("forge") or "")])
+                    m = re.search(r"14\.23\.5\.(\d+)", text)
+                    want = int(m.group(1)) if m else None
+                    infos = {}
+                    for n in fcands:
+                        infos[n] = self._version_forge_build(n)
+                    if want is not None:
+                        for n in fcands:  # 自报版本正好是包要的那个
+                            if infos[n][1] == want:
+                                return n
+                        for n in fcands:  # 名字里写着包要的那个
+                            if f"14.23.5.{want}" in n:
+                                return n
+                    sane = [n for n in fcands
+                            if infos[n][1] is None or infos[n][1] == infos[n][0]]
+                    pool = sane or fcands
+                    # 优先干净的本体加载器版本，别继承另一个整合包的版本目录
+                    free = [n for n in pool if not self._is_modpack_version(n)]
+                    pool = free or pool
+                    return sorted(pool, key=lambda n: (len(n), n))[0]
+            if loader and loader != "forge":
                 hit = [n for n in cands if loader in n.lower()]
                 if hit:
                     return sorted(hit, key=len)[0]
@@ -3614,50 +3672,8 @@ class MCLApp:
             return last
         return ""
 
-    def _register_modpack_version(self, record):
-        """把整合包做成一个「版本」，直接出现在启动页的版本列表里。
-        版本 json 只写继承关系 + jar，启动时游戏目录指向整合包实例目录。
-        返回版本 id；失败返回 None。"""
-        pack_dir = str(record.get("dir") or "")
-        if not pack_dir:
-            return None
-        name = (record.get("name") or Path(pack_dir).name).strip()
-        mc = (record.get("mc") or "").strip()
-        base = self._modpack_base_version(mc, record.get("deps"))
-        if not base:
-            return None
-        vid = net.sanitize_filename(name) or Path(pack_dir).name
-        vdir = paths.versions_dir()
-        n = 2
-        while True:
-            vd = vdir / vid
-            jf = vd / f"{vid}.json"
-            if not vd.exists():
-                break
-            if jf.exists():
-                try:
-                    cur = json.loads(jf.read_text(encoding="utf-8"))
-                except Exception:  # noqa: BLE001
-                    cur = {}
-                if str(cur.get("_mclModpackDir") or "") == pack_dir:
-                    return vid  # 之前注册过，直接复用
-            vid = f"{net.sanitize_filename(name)} ({n})"
-            n += 1
-        try:
-            vd.mkdir(parents=True, exist_ok=True)
-            vj = {
-                "id": vid,
-                "type": "release",
-                "inheritsFrom": base,
-                "jar": base,
-                "_mclModpackDir": pack_dir,
-            }
-            (vd / f"{vid}.json").write_text(
-                json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError as e:
-            logging.getLogger("mcl.ui").warning("注册整合包版本失败: %s", e)
-            return None
-        # 把游戏目录记进版本设置，启动时直接用它（不走版本隔离目录）
+    def _set_version_game_dir(self, vid, pack_dir):
+        """把整合包的游戏目录记进版本设置，启动时直接用它（不走版本隔离目录）"""
         p = paths.mcl_dir() / "cache" / "version_settings.json"
         try:
             if p.exists():
@@ -3675,6 +3691,67 @@ class MCLApp:
                 json.dump(d, f, ensure_ascii=False, indent=1)
         except Exception:  # noqa: BLE001
             pass
+
+
+    def _register_modpack_version(self, record):
+        """把整合包做成一个「版本」，直接出现在启动页的版本列表里。
+        版本 json 只写继承关系 + jar，启动时游戏目录指向整合包实例目录。
+        返回版本 id；失败返回 None。"""
+        pack_dir = str(record.get("dir") or "")
+        if not pack_dir:
+            return None
+        name = (record.get("name") or Path(pack_dir).name).strip()
+        mc = (record.get("mc") or "").strip()
+        # 包名/目录名一般带完整加载器版本（如 ...Forge_14.23.5.2847...），拿它当提示
+        base = self._modpack_base_version(
+            mc, record.get("deps"), f"{name} {Path(pack_dir).name}")
+        if not base:
+            return None
+        vid = net.sanitize_filename(name) or Path(pack_dir).name
+        vdir = paths.versions_dir()
+        n = 2
+        while True:
+            vd = vdir / vid
+            jf = vd / f"{vid}.json"
+            if not vd.exists():
+                break
+            if jf.exists():
+                try:
+                    cur = json.loads(jf.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    cur = {}
+                if str(cur.get("_mclModpackDir") or "") == pack_dir:
+                    # 之前注册过：底层版本换了（例如原来继承的 Forge 构建把
+                    # 版本号编译丢了）就地把指针改过去，不必重建版本目录
+                    if str(cur.get("inheritsFrom") or "") != base:
+                        cur["inheritsFrom"] = base
+                        cur["jar"] = base
+                        cur["id"] = vid
+                        try:
+                            jf.write_text(json.dumps(cur, ensure_ascii=False, indent=2),
+                                          encoding="utf-8")
+                        except OSError:
+                            pass
+                    self._set_version_game_dir(vid, pack_dir)
+                    record["vid"] = vid
+                    return vid
+            vid = f"{net.sanitize_filename(name)} ({n})"
+            n += 1
+        try:
+            vd.mkdir(parents=True, exist_ok=True)
+            vj = {
+                "id": vid,
+                "type": "release",
+                "inheritsFrom": base,
+                "jar": base,
+                "_mclModpackDir": pack_dir,
+            }
+            (vd / f"{vid}.json").write_text(
+                json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as e:
+            logging.getLogger("mcl.ui").warning("注册整合包版本失败: %s", e)
+            return None
+        self._set_version_game_dir(vid, pack_dir)
         record["vid"] = vid
         return vid
 

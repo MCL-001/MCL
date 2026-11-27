@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import struct
 import subprocess
 import zipfile
 from pathlib import Path
@@ -830,3 +831,82 @@ def install_forge_legacy(java_exe: str, jar: Path, mcver: str, forge_ver: str,
         json.dumps(vinfo, ensure_ascii=False, indent=2), encoding="utf-8")
     shutil.rmtree(pdir, ignore_errors=True)
     return raw_id
+
+
+# ---------------------------------------------------------------- Forge 自报版本
+def class_int_constant(jar_path, class_name: str, field_name: str):
+    """读 jar 里某个类的 static final int 常量（ConstantValue 属性），读不到返回 None。
+    用来判断 Forge 到底把自己当成哪个版本（ForgeVersion.buildVersion）。"""
+    try:
+        with zipfile.ZipFile(str(jar_path)) as z:
+            data = z.read(class_name)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        pos = 8  # magic + minor + major 之后的常量池
+        cp_count = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2
+        utf8, ints = {}, {}
+        i = 1
+        while i < cp_count:
+            tag = data[pos]
+            pos += 1
+            if tag == 1:  # Utf8
+                ln = struct.unpack(">H", data[pos:pos + 2])[0]
+                pos += 2
+                utf8[i] = data[pos:pos + ln].decode("utf-8", "replace")
+                pos += ln
+            elif tag == 3:  # Integer
+                ints[i] = struct.unpack(">i", data[pos:pos + 4])[0]
+                pos += 4
+            elif tag in (7, 8, 16, 19, 20):  # Class/String/MethodType/Module/Package
+                pos += 2
+            elif tag == 15:  # MethodHandle
+                pos += 3
+            elif tag in (5, 6):  # Long/Double 占两个槽
+                pos += 8
+                i += 1
+            elif tag in (9, 10, 11, 12, 17, 18):  # 各种 ref / Dynamic
+                pos += 4
+            else:  # 0 或未知 tag
+                return None
+            i += 1
+        pos += 6  # access_flags / this / super
+        nif = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2 + 2 * nif
+        nfields = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2
+        for _ in range(nfields):
+            pos += 2  # access_flags
+            name_idx = struct.unpack(">H", data[pos:pos + 2])[0]
+            pos += 4  # name + descriptor
+            nattr = struct.unpack(">H", data[pos:pos + 2])[0]
+            pos += 2
+            is_target = utf8.get(name_idx) == field_name
+            value = None
+            for _ in range(nattr):
+                aname_idx = struct.unpack(">H", data[pos:pos + 2])[0]
+                alen = struct.unpack(">I", data[pos + 2:pos + 6])[0]
+                pos += 6
+                if is_target and utf8.get(aname_idx) == "ConstantValue" and alen == 2:
+                    value = ints.get(struct.unpack(">H", data[pos:pos + 2])[0])
+                pos += alen
+            if is_target:
+                return value
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+_FORGE_BUILD_CACHE = {}
+
+
+def forge_reported_build(jar_path) -> int:
+    """Forge jar 自报的 build 号（ForgeVersion.buildVersion）。
+    Forge 有几版构建把版本号编译丢了（例如 1.12.2 的 14.23.5.2856，
+    自报 14.23.5.0），会让要求 forge >= 2807 的模组直接拒绝加载。"""
+    key = str(jar_path)
+    if key not in _FORGE_BUILD_CACHE:
+        _FORGE_BUILD_CACHE[key] = class_int_constant(
+            jar_path, "net/minecraftforge/common/ForgeVersion.class", "buildVersion")
+    return _FORGE_BUILD_CACHE[key]
