@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "163"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "164"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -3787,6 +3787,28 @@ class MCLApp:
             return
         if not messagebox.askyesno("删除整合包", f"确定从列表中移除「{inst.get('name')}」？\n(不会删除磁盘上的文件)", parent=self._visible_parent()):
             return
+        # 顺带把它在启动页版本列表里的那个「版本」移除（只是个指向整合包目录的 json，不含游戏文件）
+        vid = str(inst.get("vid") or "")
+        if vid:
+            vd = paths.versions_dir() / vid
+            jf = vd / f"{vid}.json"
+            try:
+                if jf.exists():
+                    cur = json.loads(jf.read_text(encoding="utf-8"))
+                    if str(cur.get("_mclModpackDir") or "") == str(inst.get("dir") or ""):
+                        shutil.rmtree(vd, ignore_errors=True)
+            except Exception:  # noqa: BLE001
+                pass
+            p = paths.mcl_dir() / "cache" / "version_settings.json"
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and vid in d:
+                    d.pop(vid, None)
+                    with open(p, "w", encoding="utf-8") as f:
+                        json.dump(d, f, ensure_ascii=False, indent=1)
+            except Exception:  # noqa: BLE001
+                pass
         self.instances = [i for i in self.instances if i.get("dir") != inst.get("dir")]
         self.cfg.set("instances", self.instances)
         self.cfg.save()
@@ -5306,6 +5328,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
