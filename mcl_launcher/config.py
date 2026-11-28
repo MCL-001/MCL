@@ -30,6 +30,13 @@ DEFAULT = {
     "resolution": "",              # 窗口分辨率，如 1920x1080
     "instances": [],               # 已安装的整合包实例
     "filters": {},                 # 各分栏搜索条件记忆(可选)
+    "updateCheck": True,           # 启动时检查更新（update.json / GitHub）
+    "updateUrl": "",               # 自定义更新清单 URL（update.json 直链）
+    "ignoredUpdate": "",           # 玩家点过「忽略此版本」的构建/版本标记
+    "gameUpdateCheck": True,       # 启动时检查 Minecraft 有没有新的正式版/快照
+    "mcSeenRelease": "",           # 上次见到的官方最新正式版 id
+    "mcSeenSnapshot": "",          # 上次见到的官方最新快照 id
+    "ignoredMcVersion": "",        # 玩家点过「忽略此版本」的游戏版本 id
 }
 
 

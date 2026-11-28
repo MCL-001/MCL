@@ -751,6 +751,24 @@ TYPE_ICONS = {
     "old_alpha": "legacy",    # 远古版 alpha：原石
 }
 
+_PRE_RE = re.compile(r"-pre\d*|-rc\d*|snapshot|-snap", re.I)
+_APRIL_RE = re.compile(r"april|fool|愚人", re.I)
+
+
+def effective_type(vj, vid=""):
+    """按版本号纠正 type。
+
+    MCL 早期下载预发布版本时把 json 的 type 写成了 release，结果列表里
+    26.4-pre-2 这类版本还是草方块图标、还显示「正式版」。这里以版本号为准做纠正。
+    """
+    t = str((vj or {}).get("type") or "").strip()
+    name = str(vid or (vj or {}).get("id") or "").strip()
+    if _APRIL_RE.search(name):
+        return "april"
+    if _PRE_RE.search(name):
+        return "snapshot"
+    return t or "release"
+
 
 
 def parse_loader_vid(vid):

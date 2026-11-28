@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "166"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "169"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -769,16 +769,36 @@ class SplashScreen:
         ranked = sorted(dirs, key=lambda n: (-order.get(n, 0), n))
         return ranked
 
+    def _update_manifest_paths(self):
+        """update.json 的可能位置：exe 旁（用户自己放的分发文件）与 MCL 目录。"""
+        from . import update
+        base = None
+        try:
+            import sys
+            base = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
+        except Exception:  # noqa: BLE001
+            base = None
+        try:
+            return update.manifest_candidates(base, str(paths.mcl_dir()))
+        except Exception:  # noqa: BLE001
+            return []
+
     def _check_update_async(self):
-        """启动后异步查 GitHub 上的新版本（正式版与预览版都看），有新版本就弹提示框。"""
+        """启动后异步检查新版本（update.json 优先，GitHub 兜底），有新版本就弹提示框。"""
+        if not self.cfg.get("updateCheck", True):
+            return
         try:
             host = self.app.root
         except Exception:  # noqa: BLE001
             host = self.top
+        local_paths = self._update_manifest_paths()
+        ignored = str(self.cfg.get("ignoredUpdate") or "")
+        murl = str(self.cfg.get("updateUrl") or "").strip()
 
         def work():
             from . import update
-            return update.check_update(MCL_VERSION)
+            return update.check_update(MCL_VERSION, current_build=MCL_BUILD,
+                                       local_paths=local_paths, manifest_url=murl)
 
         q = run_async(work)
 
@@ -792,9 +812,13 @@ class SplashScreen:
                     return
                 return
             if tag == "ok" and val:
+                from . import update
+                if ignored and update.update_key(val) == ignored:
+                    return  # 这个版本玩家已经点过「忽略」
                 try:
                     # 引用挂到 app 上，避免被回收导致窗口关闭
-                    self.app.update_dialog = UpdateDialog(host, val, current=MCL_VERSION)
+                    self.app.update_dialog = UpdateDialog(
+                        host, val, current=MCL_VERSION, on_ignore=self._ignore_update)
                 except tk.TclError:
                     pass
 
@@ -802,6 +826,16 @@ class SplashScreen:
             host.after(200, poll)
         except tk.TclError:
             pass
+
+    def _ignore_update(self, info):
+        """记住被忽略的版本，下次启动不再为它弹窗。"""
+        from . import update
+        try:
+            self.cfg.set("ignoredUpdate", update.update_key(info))
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+
 
     def _remember_version(self, vid):
         """记住玩家最后选择的版本，下次开启动器自动选中它"""
@@ -959,7 +993,7 @@ class SplashScreen:
                 if key in joined:
                     loader = label
                     break
-        t = (vj or {}).get("type", "release")
+        t = content.effective_type(vj, vid)
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
                   "old_alpha": "远古版(alpha)", "april": "愚人节版"}.get(t, str(t))
         sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
@@ -1284,13 +1318,141 @@ class LanguageDialog:
         return self.result or self.guess
 
 
+class GameUpdateDialog:
+    """发现新的 Minecraft 正式版/预览版时的提示窗（对齐 PCL2 的「发现新版本」弹窗）。
+
+    items: manifest 里的版本条目（含 id / type / releaseTime）。
+    """
+
+    def __init__(self, parent, items, on_goto=None, on_ignore=None):
+        self.items = list(items or [])
+        self.on_goto = on_goto
+        self.on_ignore = on_ignore
+        self.top = tk.Toplevel(parent)
+        first = (self.items[0] if self.items else {})
+        self.top.title(f"发现新的 Minecraft 版本 {first.get('id', '')}")
+        self.top.configure(bg=BG)
+        self.top.resizable(False, False)
+        self.top.protocol("WM_DELETE_WINDOW", self._later)
+        self._build()
+        self._center(720, 0)
+        self._show_front()
+
+    def _build(self):
+        head = tk.Frame(self.top, bg=PANEL)
+        head.pack(fill="x")
+        tk.Label(head, text="发现新的 Minecraft 版本", font=("Segoe UI", 15, "bold"),
+                 fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(head, text="官方版本清单里出现了比上次更新的版本，要现在下载吗？",
+                 font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16, pady=(0, 12))
+        body = tk.Frame(self.top, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=(10, 4))
+        self._photos = []
+        for v in self.items[:3]:
+            self._row(body, v)
+        foot = tk.Frame(self.top, bg=BG)
+        foot.pack(fill="x", padx=14, pady=(6, 14))
+        tk.Label(foot, text="下载完成后会自动出现在下面的版本列表里", font=(FONT, 9),
+                 fg=FG_DIM, bg=BG).pack(side="left")
+        ttk.Button(foot, text="下载这个版本", style="Accent.TButton",
+                   command=self._goto_first).pack(side="right")
+        ttk.Button(foot, text="稍后再说", command=self._later).pack(side="right", padx=(0, 8))
+
+    def _row(self, parent, v):
+        vid = str(v.get("id") or "")
+        t = content.effective_type(v, vid)
+        kind = {"release": "正式版", "snapshot": "预览版",
+                "old_beta": "远古版(beta)", "old_alpha": "远古版(alpha)"}.get(t, t)
+        row = tk.Frame(parent, bg=PANEL)
+        row.pack(fill="x", pady=3)
+        try:
+            from PIL import Image, ImageTk
+            key = content.TYPE_ICONS.get(t, "vanilla")
+            b64 = content.LOADER_ICONS.get(key)
+            if b64:
+                img = Image.open(io.BytesIO(base64.b64decode(b64))).resize((36, 36), Image.LANCZOS)
+                ph = ImageTk.PhotoImage(img)
+                self._photos.append(ph)
+                tk.Label(row, image=ph, bg=PANEL).pack(side="left", padx=(10, 8), pady=6)
+        except Exception:  # noqa: BLE001
+            pass
+        txt = tk.Frame(row, bg=PANEL)
+        txt.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(txt, text=vid, font=(FONT, 12, "bold"), fg=FG, bg=PANEL,
+                 anchor="w").pack(fill="x")
+        pub = str(v.get("releaseTime") or "")[:16].replace("T", " ")
+        tk.Label(txt, text=f"{kind}    发布时间：{pub}", font=(FONT, 9), fg=FG_DIM,
+                 bg=PANEL, anchor="w").pack(fill="x")
+
+    def _goto_first(self):
+        """底部「下载这个版本」：跳转到下载页并直接开始下载这一个版本。"""
+        vid = str((self.items[0] if self.items else {}).get("id") or "")
+        try:
+            if self.on_goto:
+                self.on_goto(vid)
+        except Exception:  # noqa: BLE001
+            pass
+        self._later()
+
+    def _center(self, w=0, h=0):
+        try:
+            self.top.update_idletasks()
+            w = w or self.top.winfo_reqwidth()
+            h = h or self.top.winfo_reqheight()
+            sw, sh = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+            w, h = min(w, sw - 80), min(h, sh - 100)
+            x, y = (sw - w) // 2, max(0, (sh - h) // 2 - 30)
+            self.top.geometry(f"{w}x{h}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _show_front(self):
+        try:
+            self.top.update_idletasks()
+            self.top.deiconify()
+            self.top.lift()
+            self.top.attributes("-topmost", True)
+            self.top.after(400, self._drop_topmost)
+        except tk.TclError:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.top.attributes("-topmost", False)
+        except tk.TclError:
+            pass
+
+    def _later(self):
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+    def _ignore(self):
+        try:
+            if self.on_ignore:
+                self.on_ignore(self.items)
+        except Exception:  # noqa: BLE001
+            pass
+        self._later()
+
+    def _goto(self, vid):
+        try:
+            if self.on_goto:
+                self.on_goto(vid)
+        except Exception:  # noqa: BLE001
+            pass
+        self._later()
+
+
 class UpdateDialog:
     """发现新版本时的提示框：显示版本 / 类型（预览版 or 正式版）/ 说明，两个按钮：稍后再说、立即下载。"""
 
-    def __init__(self, parent, info, current=""):
+    def __init__(self, parent, info, current="", on_ignore=None):
         self.info = info
         self.action = "later"
-        self.tag = str(info.get("tag") or info.get("tag_name") or "")
+        self.on_ignore = on_ignore
+        self.tag = str(info.get("version") or info.get("tag") or info.get("tag_name") or "")
         kind = "预览版" if info.get("prerelease") else "正式版"
         self.top = tk.Toplevel(parent)
         self.top.title(f"发现新版本 {self.tag}")
@@ -1308,10 +1470,13 @@ class UpdateDialog:
         head.grid(row=0, column=0, sticky="ew")
         tk.Label(head, text="发现新版本", font=("Segoe UI", 15, "bold"),
                  fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(14, 2))
-        tk.Label(head, text=f"{self.tag} · {kind}", font=(FONT, 12, "bold"),
+        build = self.info.get("build") or 0
+        tagline = f"{self.tag} · {kind}" + (f"  (构建 {build})" if build else "")
+        tk.Label(head, text=tagline, font=(FONT, 12, "bold"),
                  fg=FG, bg=PANEL).pack(anchor="w", padx=16)
         pub = str(self.info.get("published_at") or "")[:10]
-        tk.Label(head, text=f"当前版本：正式版 {current}    发布时间：{pub}",
+        cur = f"当前版本：{current}" + (f"（构建 {MCL_BUILD}）" if MCL_BUILD else "")
+        tk.Label(head, text=f"{cur}    发布时间：{pub}",
                  font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=16, pady=(4, 12))
         # 底部按钮先占位，避免说明文字过长时把按钮挤出窗口
         foot = tk.Frame(self.top, bg=BG)
@@ -1327,7 +1492,7 @@ class UpdateDialog:
         box.pack(fill="both", expand=True)
         box.insert("1.0", txt)
         box.configure(state="disabled")
-        tk.Label(foot, text="立即下载会打开浏览器到下载地址", font=(FONT, 9),
+        tk.Label(foot, text="立即下载会打开下载地址（也可以在设置页里手动更新）", font=(FONT, 9),
                  fg=FG_DIM, bg=BG).pack(side="left")
         ttk.Button(foot, text="立即下载", style="Accent.TButton",
                    command=self._download).pack(side="right")
@@ -1368,11 +1533,26 @@ class UpdateDialog:
         except tk.TclError:
             pass
 
+    def _ignore(self):
+        """忽略此版本：下次启动不再为这个构建弹窗。"""
+        self.action = "ignore"
+        try:
+            if self.on_ignore:
+                self.on_ignore(self.info)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
     def _download(self):
         self.action = "download"
         url = self.info.get("download_url") or self.info.get("html_url") or ""
         try:
-            if url:
+            if url and os.path.exists(url):
+                os.startfile(url)  # 本地路径的更新包直接打开
+            elif url:
                 webbrowser.open(url)
         except Exception:  # noqa: BLE001
             pass
@@ -1511,6 +1691,7 @@ class MCLApp:
         self.update_java_bar()
         self.update_memory_label()
         self._heartbeat()  # 主循环心跳日志，用于定位卡死时刻
+        self._fix_version_types()  # 以前下坏的版本类型（预览版写成 release）就地改正
 
     # ---------------- 样式
     def _style(self):
@@ -2074,7 +2255,7 @@ class MCLApp:
             entry = self._find_entry(mcver)
             if not entry:
                 raise RuntimeError(f"版本清单中找不到 {mcver}，请先确认版本号")
-            vj = install.get_version_json(entry)
+            vj = self._version_json_typed(entry)
             if not install.local_version_path(mcver).exists():
                 pd.set_text("正在下载游戏本体…")
                 install.ensure_version(vj, lambda m, d, t: (pd.set_text(m), pd.set(d, t)))
@@ -2597,8 +2778,15 @@ class MCLApp:
                  font=(FONT, 10), fg=FG, bg=BG).pack(side="left")
         self.update_btn = ttk.Button(urow, text="检查更新", command=self.check_update_now)
         self.update_btn.pack(side="left", padx=(12, 0))
-        tk.Label(lfu, text="启动时自动检查一次；正式版和预览版（Pre-release）都会提示",
-                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(anchor="w")
+        self.update_check_var = tk.BooleanVar(value=bool(self.cfg.get("updateCheck", True)))
+        ttk.Checkbutton(urow, text="启动时检查更新", variable=self.update_check_var,
+                        command=self._toggle_update_check).pack(side="left", padx=(12, 0))
+        self.game_upd_var = tk.BooleanVar(value=bool(self.cfg.get("gameUpdateCheck", True)))
+        ttk.Checkbutton(urow, text="提醒 Minecraft 新版本", variable=self.game_upd_var,
+                        command=self._toggle_game_update).pack(side="left", padx=(12, 0))
+        tk.Label(lfu, text="Minecraft 官方发布新的正式版或快照时，启动会弹「发现新的 Minecraft 版本」窗口（可忽略）。\n"
+                           "启动器自身的更新信息来自 MCL.exe 旁边的 update.json（没有才去查 GitHub Release）。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w")
         # JDK
         lf = tk.LabelFrame(frm, text="Java / JDK 管理（存放于 MCL\\JDK\\JDK8~25）", bg=BG, fg=ACCENT)
         lf.pack(fill="x", pady=(0, 12))
@@ -2652,6 +2840,7 @@ class MCLApp:
         rows = [
             ("微软登录 Client ID", "msClientId", self.cfg.get("msClientId", "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb")),
             ("第三方登录服务器", "authServer", self.cfg.get("authServer", "https://littleskin.cn/api/yggdrasil")),
+            ("更新清单地址（update.json 的直链，留空则用 exe 旁的 update.json）", "updateUrl", self.cfg.get("updateUrl", "")),
         ]
         self.setting_entries = {}
         for label, key, val in rows:
@@ -2732,6 +2921,101 @@ class MCLApp:
         self._populate_version_tabs()
         self._fill_home()
         self._fill_game_version_options()
+        self._check_new_game_version()
+
+    def _check_new_game_version(self):
+        """对齐 PCL2：清单里出现比上次更新/更晚的正式版或预览版时，弹「发现新版本」提示。"""
+        try:
+            latest = self.manifest.get("latest") or {}
+            rel = mf.latest_release(self.manifest)
+            snap = mf.latest_snapshot(self.manifest)
+        except Exception:  # noqa: BLE001
+            return
+        rel_id = str((rel or {}).get("id") or latest.get("release") or "")
+        snap_id = str((snap or {}).get("id") or latest.get("snapshot") or "")
+        if not (rel_id or snap_id):
+            return
+        seen_rel = str(self.cfg.get("mcSeenRelease") or "")
+        seen_snap = str(self.cfg.get("mcSeenSnapshot") or "")
+        ignored = str(self.cfg.get("ignoredMcVersion") or "")
+        fresh = []
+        # 第一次运行只记录，不打扰
+        if rel_id and seen_rel and rel_id != seen_rel and rel_id != ignored:
+            fresh.append(rel)
+        if snap_id and seen_snap and snap_id != seen_snap and snap_id != ignored:
+            fresh.append(snap)
+        try:
+            self.cfg.set("mcSeenRelease", rel_id or seen_rel)
+            self.cfg.set("mcSeenSnapshot", snap_id or seen_snap)
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+        if not fresh:
+            return
+        # 一次只提示一个：取最新发布的那一个（对齐 PCL2，弹窗里只列一条）
+        fresh.sort(key=lambda v: str(v.get("releaseTime") or ""), reverse=True)
+        fresh = fresh[:1]
+        if not self.cfg.get("gameUpdateCheck", True):
+            return
+
+        def show():
+            try:
+                self.game_update_dialog = GameUpdateDialog(
+                    self.root, fresh, on_goto=self.goto_version_for_download,
+                    on_ignore=self._ignore_mc_versions)
+            except tk.TclError:
+                pass
+
+        try:
+            self.root.after(1600, show)  # 等启动页出来再弹，免得盖住界面初始化
+        except tk.TclError:
+            pass
+
+    def _ignore_mc_versions(self, items):
+        """忽略这些游戏版本：记下 id，下次不再为它弹窗。"""
+        try:
+            last = (items or [{}])[-1]
+            self.cfg.set("ignoredMcVersion", str(last.get("id") or ""))
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def goto_version_for_download(self, vid):
+        """弹窗里点「下载这个版本」：跳到下载页定位到它，然后直接开始下载。"""
+        t = content.effective_type({}, vid)
+        if t in ("release", "snapshot", "april"):
+            key = t
+        elif t in ("old_beta", "old_alpha"):
+            key = "old"
+        else:
+            key = "release"
+        try:
+            self.show_page("home")
+            self._switch_cat_key(key)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            combo = self.filters.get((key, "vtype"))
+            if combo is not None:
+                combo.set("全部")
+            ent = self.filters.get((key, "name"))
+            if ent is not None:
+                ent.delete(0, "end")
+                ent.insert(0, vid)
+            self.refresh_version_tab(key)
+            tree = self.trees.get(key)
+            if tree is not None:
+                for iid in tree.get_children():
+                    if tree.set(iid, "版本号") == vid:
+                        tree.selection_set(iid)
+                        tree.see(iid)
+                        break
+            self.selected[key] = vid
+            self.set_status(f"正在下载 {vid}…")
+        except Exception as exc:  # noqa: BLE001
+            self.set_status(f"定位版本失败：{exc}")
+            return
+        self.download_version(vid)
 
     def _populate_version_tabs(self):
         for key, _label in VERSION_TABS:
@@ -3486,7 +3770,7 @@ class MCLApp:
         self.set_status(f"正在下载版本 {vid}…")
         pd = ProgressDialog(self._visible_parent(), f"下载 {vid}", "准备中…")
         try:
-            vj = install.get_version_json(entry)
+            vj = self._version_json_typed(entry)
         except Exception as e:  # noqa: BLE001
             pd.close()
             messagebox.showerror("下载失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
@@ -4024,7 +4308,7 @@ class MCLApp:
         self.set_status(f"准备启动 {vid}…")
         pd = ProgressDialog(self._visible_parent(), f"启动 {vid}", "准备中…")
         try:
-            vj = install.get_version_json(entry)
+            vj = self._version_json_typed(entry)
         except Exception as e:  # noqa: BLE001
             pd.close()
             messagebox.showerror("启动失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
@@ -4294,6 +4578,20 @@ class MCLApp:
             parent=self._visible_parent(),
         )
 
+    def _toggle_update_check(self):
+        try:
+            self.cfg.set("updateCheck", bool(self.update_check_var.get()))
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _toggle_game_update(self):
+        try:
+            self.cfg.set("gameUpdateCheck", bool(self.game_upd_var.get()))
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            pass
+
     def check_update_now(self):
         """设置页手动检查更新：有新版（含预览版）弹提示框，否则提示已是最新。"""
         from . import update
@@ -4304,8 +4602,13 @@ class MCLApp:
         except tk.TclError:
             pass
 
+        local_paths = self._update_manifest_paths()
+        ignored = str(self.cfg.get("ignoredUpdate") or "")
+        murl = str(self.cfg.get("updateUrl") or "").strip()
+
         def work():
-            return update.check_update(MCL_VERSION)
+            return update.check_update(MCL_VERSION, current_build=MCL_BUILD,
+                                       local_paths=local_paths, manifest_url=murl)
 
         def done(info):
             try:
@@ -4313,13 +4616,25 @@ class MCLApp:
             except tk.TclError:
                 pass
             if info:
-                self.set_status(f"发现新版本 {info.get('tag')}")
-                self.update_dialog = UpdateDialog(self.root, info, current=MCL_VERSION)
+                if ignored and update.update_key(info) == ignored:
+                    # 手动检查也尊重「忽略」，但要让玩家知道确实查到了新版本
+                    self.set_status("发现新版本（已被忽略）")
+                    if messagebox.askyesno(
+                            "检查更新",
+                            f"已发现新版本 {info.get('version') or info.get('tag')}"
+                            f"（构建 {info.get('build') or '?'}），但这个版本你之前选择了忽略。\n\n仍要打开更新提示吗？",
+                            parent=self._visible_parent()):
+                        self.update_dialog = UpdateDialog(self.root, info, current=MCL_VERSION,
+                                                          on_ignore=self._ignore_update)
+                    return
+                self.set_status(f"发现新版本 {info.get('version') or info.get('tag')}")
+                self.update_dialog = UpdateDialog(self.root, info, current=MCL_VERSION,
+                                                  on_ignore=self._ignore_update)
             else:
                 self.set_status("已是最新版本")
                 messagebox.showinfo(
                     "检查更新",
-                    f"当前已是最新版本：正式版 {MCL_VERSION}。",
+                    f"当前已是最新版本：{MCL_VERSION}（构建 {MCL_BUILD}）。",
                     parent=self._visible_parent(),
                 )
 
@@ -4497,6 +4812,47 @@ class MCLApp:
                 return {"id": vid, "url": ""}
         return None
 
+    def _version_json_typed(self, entry):
+        """取官方版本 json，并把清单里标定的类型写进去。
+
+        官方版本清单把预览版单独放在 snapshots 里（type=snapshot），但直接拿到的
+        json 有时是 release；不纠正的话下载出来的版本列表里还是草方块图标 + 正式版。
+        """
+        vj = install.get_version_json(entry)
+        t = str(entry.get("type") or "").strip()
+        if t:
+            vj["type"] = t
+        return vj
+
+    def _fix_version_types(self):
+        """把以前下坏的 type 就地改正（只看能按版本号判断出来的预览版/愚人节版）。"""
+        try:
+            vdir = paths.versions_dir()
+        except Exception:  # noqa: BLE001
+            return
+        if not vdir.is_dir():
+            return
+        for d in vdir.iterdir():
+            if not d.is_dir():
+                continue
+            jf = d / f"{d.name}.json"
+            if not jf.exists():
+                continue
+            try:
+                vj = json.loads(jf.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(vj, dict) or vj.get("_mclModpackDir"):
+                continue
+            t = content.effective_type(vj, d.name)
+            if t != str(vj.get("type") or ""):
+                vj["type"] = t
+                try:
+                    jf.write_text(json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
+                    logging.getLogger("mcl.ui").info("修正版本类型 %s -> %s", d.name, t)
+                except OSError:
+                    pass
+
     def set_status(self, text):
         self.status.set(text)
 
@@ -4591,7 +4947,7 @@ class VersionSettings:
         return None
 
     def _type_label(self, vj):
-        t = (vj or {}).get("type", "release")
+        t = content.effective_type(vj, self.vid)
         m = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)", "old_alpha": "远古版(alpha)",
              "april": "愚人节版"}
         return m.get(t, str(t))
@@ -5504,6 +5860,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
