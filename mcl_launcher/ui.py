@@ -35,13 +35,15 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "169"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "170"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
 KNOWN_LOADERS = {"fabric", "forge", "neoforge", "liteloader", "quilt"}
 TYPE_CN = {"mod": "模组", "modpack": "整合包", "datapack": "数据包",
            "resourcepack": "资源包", "shaderpack": "光影"}
+VTYPE_CN = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版",
+            "old_alpha": "远古版", "april": "愚人节版"}
 
 
 def human_num(n):
@@ -3124,7 +3126,7 @@ class MCLApp:
             if vtype == "愚人节" and key != "april":
                 continue
             state = "已下载" if install.version_jar_path(vid).exists() else "未下载"
-            tree.insert("", "end", values=(vid, t, v.get("releaseTime", "")[:10], f"约JDK{install.guess_java(vid)}", state))
+            tree.insert("", "end", values=(vid, VTYPE_CN.get(t, t), v.get("releaseTime", "")[:10], f"约JDK{install.guess_java(vid)}", state))
             shown += 1
             if shown >= 400:
                 break
