@@ -528,8 +528,23 @@ def collect_export(vid, game_dir, version_dir, opts, launcher_exe=None):
             if p.is_file():
                 files.append((p, name))
     mods = gd / "mods"
+    pick = opts.get("pick") or {}
+
+    def _sel(lst, allowed):
+        if not allowed:
+            return lst
+        out = []
+        for p, a in lst:
+            parts = a.split("/")
+            top = parts[1] if len(parts) > 1 else Path(a).name
+            if Path(a).name in allowed or top in allowed:
+                out.append((p, a))
+        return out
+
     if opts.get("mods"):
-        _walk_files(mods, "mods", files, pattern=lambda n: n.endswith(".jar"))
+        lst = []
+        _walk_files(mods, "mods", lst, pattern=lambda n: n.endswith(".jar"))
+        files.extend(_sel(lst, pick.get("mods")))
     if opts.get("mods_off"):
         _walk_files(mods, "mods", files, pattern=lambda n: n.endswith(".jar.disabled"))
     if opts.get("modcfg"):
@@ -543,9 +558,13 @@ def collect_export(vid, game_dir, version_dir, opts, launcher_exe=None):
                     _walk_files(world / "data", f"saves/{world.name}/data", files,
                                 pattern=lambda n: n.lower().startswith("map_"))
     if opts.get("resourcepacks"):
-        _walk_files(gd / "resourcepacks", "resourcepacks", files)
+        lst = []
+        _walk_files(gd / "resourcepacks", "resourcepacks", lst)
+        files.extend(_sel(lst, pick.get("resourcepacks")))
     if opts.get("shaders"):
-        _walk_files(gd / "shaderpacks", "shaderpacks", files)
+        lst = []
+        _walk_files(gd / "shaderpacks", "shaderpacks", lst)
+        files.extend(_sel(lst, pick.get("shaders")))
     if opts.get("screenshots"):
         _walk_files(gd / "screenshots", "screenshots", files)
     if opts.get("saves"):

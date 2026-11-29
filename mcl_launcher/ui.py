@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "182"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "183"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -5445,6 +5445,11 @@ class VersionSettings:
                 self._export_vars[k].set(on)
             except Exception:  # noqa: BLE001
                 pass
+            for pv in (self._pick_vars.get(k) or {}).values():
+                try:
+                    pv.set(on)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _sync_export_group(self, gvar, keys):
         try:
@@ -5470,14 +5475,15 @@ class VersionSettings:
         tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(12, 0))
         return gv
 
-    def _export_child(self, parent, key, label, hint, gvar=None, gkeys=None, forced=False):
+    def _export_child(self, parent, key, label, hint, gvar=None, gkeys=None, forced=False, pick_key=None):
         v = tk.BooleanVar(value=True if forced else (key in content.EXPORT_DEFAULT_ON))
         self._export_vars[key] = v
         row = tk.Frame(parent, bg=PANEL2)
         row.pack(fill="x", pady=1)
         cb = tk.Checkbutton(row, text=label, variable=v, font=(FONT, 10), fg=FG, bg=PANEL2,
                             selectcolor=PANEL2, activebackground=PANEL2, activeforeground=FG,
-                            anchor="w", padx=2, highlightthickness=0, cursor="hand2")
+                            anchor="w", padx=2, highlightthickness=0, cursor="hand2",
+                            command=(lambda: self._on_agg_toggle(v, pick_key)) if pick_key else None)
         cb.pack(side="left", padx=(26, 0))
         if forced:
             cb.configure(state="disabled")
@@ -5492,6 +5498,57 @@ class VersionSettings:
                 lab.pack(side="left", padx=(12, 0))
         if gvar is not None and gkeys:
             v.trace_add("write", lambda *_: self._sync_export_group(gvar, gkeys))
+        if pick_key:
+            self._pick_agg[pick_key] = v
+
+    def _export_items(self, parent, key, sub, patterns, agg_var):
+        """把某个目录里已下载的每个文件/文件夹，列成可勾选的独立子项"""
+        self._pick_vars[key] = {}
+        self._pick_agg[key] = agg_var
+        d = Path(self._game_dir()) / sub
+        if not d.is_dir():
+            return
+        rows = []
+        for p in sorted(d.iterdir()):
+            try:
+                if p.is_dir():
+                    rows.append((p.name, "文件夹"))
+                elif any(p.name.endswith(x) for x in patterns):
+                    sz = p.stat().st_size
+                    txt = f"{sz / 1048576:.1f} MB" if sz >= 1048576 else f"{max(1, sz // 1024)} KB"
+                    rows.append((p.name, txt))
+            except OSError:
+                continue
+        for name, hint in rows:
+            pv = tk.BooleanVar(value=True)
+            row = tk.Frame(parent, bg=PANEL2)
+            row.pack(fill="x")
+            tk.Checkbutton(row, text=name, variable=pv, font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
+                           selectcolor=PANEL2, activebackground=PANEL2, activeforeground=FG,
+                           anchor="w", padx=2, highlightthickness=0, cursor="hand2",
+                           command=lambda k=key: self._sync_pick_done(k)).pack(side="left", padx=(52, 0))
+            tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(10, 0))
+            self._pick_vars[key][name] = pv
+            pv.trace_add("write", lambda *_, k=key: self._sync_pick_done(k))
+
+    def _on_agg_toggle(self, agg_var, pick_key):
+        """勾/取消父项时，把它下面每个文件一起勾/取消"""
+        try:
+            on = bool(agg_var.get())
+            for pv in self._pick_vars.get(pick_key, {}).values():
+                pv.set(on)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _sync_pick_done(self, key):
+        agg = self._pick_agg.get(key)
+        picks = self._pick_vars.get(key) or {}
+        if agg is None or not picks:
+            return
+        try:
+            agg.set(any(pv.get() for pv in picks.values()))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _build_export(self, nb):
         tab = tk.Frame(nb, bg=PANEL)
@@ -5499,6 +5556,8 @@ class VersionSettings:
         tab.grid_columnconfigure(0, weight=1)
         tab.grid_rowconfigure(1, weight=1)
         self._export_vars = {}
+        self._pick_vars = {}
+        self._pick_agg = {}
         names = {k: l for k, l, _h in content.EXPORT_SECTIONS}
 
         # 顶部：整合包名称 + 整合包版本
@@ -5548,11 +5607,19 @@ class VersionSettings:
         g2 = ("mods", "mods_off", "modcfg")
         gv2 = self._export_group(body, "Mod", g2, "")
         for k in g2:
-            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv2, gkeys=g2)
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv2, gkeys=g2,
+                               pick_key=("mods" if k == "mods" else None))
+            if k == "mods":
+                self._export_items(body, "mods", "mods", (".jar",), self._export_vars["mods"])
         g3 = ("resourcepacks", "shaders")
         gv3 = self._export_group(body, "资源包与光影", g3, "")
         for k in g3:
-            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv3, gkeys=g3)
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv3, gkeys=g3,
+                               pick_key=k)
+            if k == "resourcepacks":
+                self._export_items(body, k, "resourcepacks", (".zip", ".jar"), self._export_vars[k])
+            elif k == "shaders":
+                self._export_items(body, k, "shaderpacks", (".zip",), self._export_vars[k])
         g4 = ("saves", "screenshots", "servers", "launcher")
         gv4 = self._export_group(body, "其他内容", g4, "")
         for k in g4:
@@ -5674,6 +5741,8 @@ class VersionSettings:
         if not dest:
             return
         opts = {k: bool(v.get()) for k, v in self._export_vars.items()}
+        opts["pick"] = {k: {n for n, pv in d.items() if pv.get()}
+                        for k, d in getattr(self, "_pick_vars", {}).items()}
         pd = ProgressDialog(self.top, "正在导出", "正在收集要导出的文件…", can_cancel=False)
         q = run_async(lambda: self._run_export(opts, fmt, dest, pd, pack_name, pack_ver))
         poll_queue(self.top, q, lambda r: self._export_ok(pd, r),
@@ -6312,6 +6381,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
