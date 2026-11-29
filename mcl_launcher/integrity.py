@@ -164,6 +164,40 @@ def _rebuild_repo(git, repo):
     return (code == 0 and len(out.strip()) >= 7), out
 
 
+def _bundle(name):
+    """取 exe 内置资源（PyInstaller 解包目录）"""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        p = os.path.join(base, name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _ensure_icons():
+    """MCL\\icons 缺了就补齐（换盘/复制安装包后图标不能丢）。"""
+    from . import paths
+    icons = os.path.join(str(paths.mcl_dir()), "icons")
+    made = []
+    try:
+        os.makedirs(icons, exist_ok=True)
+    except Exception:  # noqa: BLE001
+        return made
+    for src_name, dst_name in (("bundle/MCL.ico", "MCL.ico"),
+                               ("bundle/MCL_full.ico", "MCL_full.ico")):
+        dst = os.path.join(icons, dst_name)
+        if os.path.isfile(dst):
+            continue
+        src = _bundle(src_name)
+        if src:
+            try:
+                shutil.copy2(src, dst)
+                made.append(dst_name)
+            except Exception:  # noqa: BLE001
+                log.exception("自检: 复制图标失败 %s", dst_name)
+    return made
+
+
 def run():
     """静默自检。返回 (恢复文件列表, 是否重建了仓库, 说明行列表)。"""
     restored = []
@@ -175,6 +209,13 @@ def run():
             os.makedirs(target, exist_ok=True)
         except Exception:  # noqa: BLE001
             pass
+
+        try:
+            made = _ensure_icons()
+            if made:
+                notes.append("已补齐图标：" + "、".join(made))
+        except Exception:  # noqa: BLE001
+            log.exception("自检: 图标补齐失败")
 
         snap = _snapshot_path()
         if snap is None:

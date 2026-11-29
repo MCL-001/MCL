@@ -203,6 +203,9 @@ def _apply_app_icon(root):
         cands = []
         if getattr(sys, "frozen", False):
             cands.append(Path(sys.executable).with_name("MCL.ico"))
+        _mei = getattr(sys, "_MEIPASS", None)
+        if _mei:
+            cands.append(Path(_mei) / "bundle" / "MCL.ico")
         cands.append(_paths.mcl_dir() / "icons" / "MCL.ico")
         cands.append(Path(__file__).resolve().parent.parent / "MCL.ico")
         for p in cands:
@@ -235,14 +238,14 @@ def run_gui() -> int:
     paths.ensure_dirs()
     root = tk.Tk()
     root.withdraw()
-    _apply_app_icon(root)
 
-    # 静默自检：源码被改/被删自动恢复，.git 缺失或损坏自动重建（失败也不挡启动）
+    # 静默自检：源码被改/被删自动恢复，.git 缺失或损坏自动重建，图标缺失自动补齐（失败也不挡启动）
     try:
         from . import integrity
         integrity.run()
     except Exception:  # noqa: BLE001
         logging.getLogger("mcl.main").exception("启动自检异常，已忽略")
+    _apply_app_icon(root)
 
     def _exc_cb(exc, val, tb):
         import traceback
