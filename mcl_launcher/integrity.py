@@ -99,12 +99,28 @@ def _git_exe():
     return None
 
 
+def _hidden_kwargs():
+    """让子进程不弹黑窗（cmd/git 在窗口化进程里默认会闪一个控制台窗口）。"""
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        try:
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0  # SW_HIDE
+            kw["startupinfo"] = si
+        except Exception:  # noqa: BLE001
+            pass
+        kw["stdin"] = subprocess.DEVNULL
+    return kw
+
+
 def _run_git(git, repo, args, timeout=180):
     cmd = [git, "-C", repo,
            "-c", "user.name=MCL", "-c", "user.email=mcl@local"] + list(args)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           encoding="utf-8", errors="replace")
+                           encoding="utf-8", errors="replace", **_hidden_kwargs())
     except Exception as e:  # noqa: BLE001
         return 1, str(e)
     return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
