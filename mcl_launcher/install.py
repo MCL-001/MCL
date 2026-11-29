@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -345,9 +346,10 @@ def ensure_client_jar(vj: dict, progress=None) -> Path:
         if sha1 and net.sha1_of(dest).lower() == sha1.lower():
             return dest
     urls = [url] if url else []
+    q = lambda s: urllib.parse.quote(str(s), safe="")  # noqa: E731 版本名可能带空格/中文
     if base:
-        urls.append(BMCL + f"/version/{base}/client")
-    urls.append(BMCL + f"/version/{target_vid}/client")
+        urls.append(BMCL + f"/version/{q(base)}/client")
+    urls.append(BMCL + f"/version/{q(target_vid)}/client")
     last = None
     for u in urls:
         try:

@@ -2,8 +2,13 @@
 """MCL 启动器 - 内容下载：Modrinth(模组/整合包/数据包/资源包/光影) + 整合包安装 + CurseForge"""
 import json
 import logging
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -378,8 +383,14 @@ def _unique_pack_dir(base_name: str) -> Path:
 
 def install_modpack_file(pack_path: Path, name: str = None, progress=None,
                          cache_dir: Path = None) -> dict:
-    """安装本地整合包(.mrpack 或 .zip)，返回实例记录 {name, dir, mc}"""
+    """安装本地整合包(.mrpack / .zip / .rar)，返回实例记录 {name, dir, mc}"""
     pack_path = Path(pack_path)
+    if pack_path.suffix.lower() == ".rar":
+        tmp_zip = rar_to_zip(pack_path)
+        try:
+            return install_modpack_file(tmp_zip, name=name, progress=progress, cache_dir=cache_dir)
+        finally:
+            shutil.rmtree(tmp_zip.parent, ignore_errors=True)
     cache_dir = cache_dir or (paths.mcl_dir() / "cache" / "packs")
     cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -448,6 +459,183 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
 
     record = {"name": inst_name, "dir": str(inst_dir), "mc": mc, "deps": deps}
     return record
+
+
+# ---------------------------------------------------------------- 版本导出（打包成 zip / mrpack / rar）
+EXPORT_SECTIONS = [
+    ("body", "游戏本体", "版本 json + 客户端 jar"),
+    ("vcfg", "游戏本体设置", "内存 / Java / 隔离等版本设置"),
+    ("personal", "游戏本体个人信息", "options.txt、账号缓存等（默认关）"),
+    ("mods", "模组", "mods 里启用中的 .jar"),
+    ("mods_off", "禁用的模组", "mods 里 .jar.disabled"),
+    ("modcfg", "模组设置", "config / defaultconfigs"),
+    ("maps", "已绘制的地图", "存档里的小地图数据"),
+    ("resourcepacks", "资源包", "resourcepacks"),
+    ("shaders", "光影包", "shaderpacks（已装光影默认勾选）"),
+    ("screenshots", "截图", "screenshots"),
+    ("saves", "游戏存档", "saves"),
+    ("servers", "多人服务器列表", "servers.dat"),
+    ("launcher", "打包本启动器的程序", "把这个 MCL.exe 一起塞进去"),
+]
+EXPORT_DEFAULT_ON = {"body", "vcfg", "mods", "mods_off", "modcfg", "resourcepacks"}
+
+
+def _rar_tool():
+    for p in (r"C:\Program Files\WinRAR\Rar.exe", r"C:\Program Files (x86)\WinRAR\Rar.exe"):
+        if Path(p).is_file():
+            return p
+    return None
+
+
+def _extract_tool():
+    for p in (r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe",
+              r"C:\Program Files\WinRAR\UnRAR.exe", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"):
+        if Path(p).is_file():
+            return p
+    return None
+
+
+def _walk_files(root: Path, arc_base: str, out, pattern=None):
+    if not root.is_dir():
+        return
+    for p in root.rglob("*"):
+        if not p.is_file():
+            continue
+        if pattern and not pattern(p.name):
+            continue
+        rel = arc_base + "/" + p.relative_to(root).as_posix()
+        out.append((p, rel))
+
+
+def collect_export(vid, game_dir, version_dir, opts, launcher_exe=None):
+    """按勾选项收集要导出的文件，返回 (files, note)：
+    files = [(Path, arcname)]，note 用于界面提示被跳过的部分"""
+    files = []
+    note = []
+    gd, vd = Path(game_dir), Path(version_dir)
+    if opts.get("body"):
+        for name in (f"{vid}.json", f"{vid}.jar"):
+            p = vd / name
+            if p.is_file():
+                files.append((p, f"versions/{vid}/{name}"))
+        libs = gd / "libraries"
+        if libs.is_dir():
+            _walk_files(libs, "libraries", files)
+    if opts.get("personal"):
+        for name in ("options.txt", "optionsof.txt", "usercache.json",
+                     "launcher_profiles.json", "launcher_accounts.json"):
+            p = gd / name
+            if p.is_file():
+                files.append((p, name))
+    mods = gd / "mods"
+    if opts.get("mods"):
+        _walk_files(mods, "mods", files, pattern=lambda n: n.endswith(".jar"))
+    if opts.get("mods_off"):
+        _walk_files(mods, "mods", files, pattern=lambda n: n.endswith(".jar.disabled"))
+    if opts.get("modcfg"):
+        for d in ("config", "defaultconfigs"):
+            _walk_files(gd / d, d, files)
+    if opts.get("maps"):
+        saves = gd / "saves"
+        if saves.is_dir():
+            for world in saves.iterdir():
+                if world.is_dir():
+                    _walk_files(world / "data", f"saves/{world.name}/data", files,
+                                pattern=lambda n: n.lower().startswith("map_"))
+    if opts.get("resourcepacks"):
+        _walk_files(gd / "resourcepacks", "resourcepacks", files)
+    if opts.get("shaders"):
+        _walk_files(gd / "shaderpacks", "shaderpacks", files)
+    if opts.get("screenshots"):
+        _walk_files(gd / "screenshots", "screenshots", files)
+    if opts.get("saves"):
+        _walk_files(gd / "saves", "saves", files)
+    if opts.get("servers"):
+        p = gd / "servers.dat"
+        if p.is_file():
+            files.append((p, "servers.dat"))
+    if opts.get("launcher") and launcher_exe and Path(launcher_exe).is_file():
+        files.append((Path(launcher_exe), "MCL.exe"))
+    if not files:
+        note.append("没有可导出的文件")
+    return files, note
+
+
+def write_export_pack(files, dest, fmt, meta=None, progress=None):
+    """把收集好的文件打包。fmt: zip / mrpack / rar。返回实际写出的路径。"""
+    fmt = (fmt or "zip").lower()
+    dest = Path(dest)
+    tmp_root = Path(tempfile.mkdtemp(prefix="mcl_export_"))
+    try:
+        stage = tmp_root / "pack"
+        inner = stage / "overrides" if fmt == "mrpack" else stage
+        inner.mkdir(parents=True, exist_ok=True)
+        total = max(1, len(files))
+        for i, (src, arc) in enumerate(files):
+            out = inner / arc
+            out.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(str(src), str(out))
+            except Exception as e:  # noqa: BLE001
+                log.warning("导出跳过 %s: %s", src, e)
+            if progress and i % 10 == 0:
+                progress(f"正在打包 {arc}", i + 1, total)
+        if meta:
+            (inner / "mcl_export.json").write_text(
+                json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        if fmt == "mrpack":
+            (stage / "modrinth.index.json").write_text(
+                json.dumps(meta or {}, ensure_ascii=False, indent=1), encoding="utf-8")
+        if fmt == "rar":
+            rar = _rar_tool()
+            if not rar:
+                raise RuntimeError("没找到 WinRAR 的 Rar.exe，装个 WinRAR 或改选 .zip")
+            if dest.exists():
+                dest.unlink()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run([rar, "a", "-r", "-idq", "-m3", str(dest), "*"],
+                                  cwd=str(stage), capture_output=True, text=True,
+                                  creationflags=0x08000000)
+            if proc.returncode not in (0, 1) or not dest.exists():
+                raise RuntimeError(f"Rar.exe 打包失败：{(proc.stderr or proc.stdout or '')[:300]}")
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                dest.unlink()
+            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+                base = stage if fmt == "zip" else stage
+                for p in base.rglob("*"):
+                    if p.is_file():
+                        z.write(p, p.relative_to(base).as_posix())
+        if progress:
+            progress("导出完成", total, total)
+        return dest
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def rar_to_zip(pack_path: Path):
+    """把 .rar 整合包解到临时目录再压成临时 zip，好复用 zip 安装逻辑。返回临时 zip 路径。"""
+    tool = _extract_tool()
+    if not tool:
+        raise RuntimeError("没找到 WinRAR / 7-Zip，无法读取 .rar 整合包")
+    pack_path = Path(pack_path)
+    tmp = Path(tempfile.mkdtemp(prefix="mcl_rar_"))
+    if tool.lower().endswith("unrar.exe"):
+        cmd = [tool, "x", "-y", str(pack_path), str(tmp) + os.sep]
+    else:
+        cmd = [tool, "x", "-y", f"-o{tmp}", str(pack_path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          creationflags=0x08000000)
+    if proc.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError(f"解压 .rar 失败：{(proc.stderr or proc.stdout or '')[:300]}")
+    out_zip = tmp / "_pack.zip"
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in tmp.rglob("*"):
+            if p.is_file() and p != out_zip:
+                z.write(p, p.relative_to(tmp).as_posix())
+    return out_zip
 
 
 # ---------------------------------------------------------------- CurseForge(可选，需 API 密钥)

@@ -8,6 +8,7 @@ import io
 import queue
 import re
 import shutil
+import sys
 import threading
 import time
 import webbrowser
@@ -35,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "173"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "174"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -4259,7 +4260,8 @@ class MCLApp:
     def install_modpack_file(self):
         path = filedialog.askopenfilename(
             parent=self._visible_parent(), title="选择整合包文件",
-            filetypes=[("整合包", "*.mrpack *.zip"), ("所有文件", "*.*")])
+            filetypes=[("整合包", "*.mrpack *.zip *.rar"), ("Modrinth 整合包", "*.mrpack"),
+                       ("压缩包", "*.zip *.rar"), ("所有文件", "*.*")])
         if not path:
             return
         pd = ProgressDialog(self._visible_parent(), "安装整合包", "正在解压安装…")
@@ -5061,6 +5063,7 @@ class VersionSettings:
         self._build_overview(nb)
         self._build_version_settings(nb)
         self._build_mods(nb)
+        self._build_export(nb)
 
     def _row(self, parent):
         f = tk.Frame(parent, bg=PANEL)
@@ -5360,6 +5363,150 @@ class VersionSettings:
 
         if not loader:
             self._show_no_loader(tab)
+
+    # ------------------------------------------------------------ 导出
+    def _export_row(self, parent, key, label, hint, forced=False):
+        v = tk.BooleanVar(value=True if forced else (key in content.EXPORT_DEFAULT_ON))
+        self._export_vars[key] = v
+        row = tk.Frame(parent, bg=PANEL)
+        row.pack(fill="x", pady=1)
+        cb = tk.Checkbutton(row, text=label, variable=v, font=(FONT, 10), fg=FG, bg=PANEL,
+                            selectcolor=PANEL2, activebackground=PANEL, activeforeground=FG,
+                            anchor="w", padx=2, highlightthickness=0)
+        cb.pack(side="left")
+        if forced:
+            cb.configure(state="disabled")
+            v.set(True)
+        tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left", padx=(12, 0))
+
+    def _build_export(self, nb):
+        tab = tk.Frame(nb, bg=PANEL)
+        nb.add(tab, text="导出")
+        self._export_vars = {}
+        head = tk.Frame(tab, bg=PANEL)
+        head.pack(fill="x", padx=16, pady=(14, 0))
+        tk.Label(head, text="导出这个版本", font=("Segoe UI", 14, "bold"), fg=ACCENT, bg=PANEL).pack(anchor="w")
+        tk.Label(tab, text="勾选要一起带走的内容；点「开始导出」后再选格式（.zip / .mrpack / .rar）。",
+                 font=(FONT, 9), fg=FG_DIM, bg=PANEL, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+
+        box = tk.Frame(tab, bg=PANEL)
+        box.pack(fill="both", expand=True, padx=16, pady=(8, 4))
+        for key, label, hint in content.EXPORT_SECTIONS:
+            self._export_row(box, key, label, hint, forced=(key == "body"))
+        # 装了什么就默认勾什么：光影包 / 已绘制的地图
+        gd = Path(self._game_dir())
+        for key, sub, pat in (("shaders", "shaderpacks", "*"), ("maps", "saves", "*/data/map_*")):
+            has = any((gd / sub).glob(pat)) if (gd / sub).is_dir() else False
+            if has:
+                self._export_vars[key].set(True)
+
+        bottom = tk.Frame(tab, bg=PANEL)
+        bottom.pack(fill="x", padx=16, pady=(4, 12))
+        ttk.Button(bottom, text="开始导出", command=self._do_export).pack(side="left")
+        self._export_msg = tk.Label(bottom, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
+        self._export_msg.pack(side="left", padx=10)
+
+    def _ask_export_format(self):
+        dlg = tk.Toplevel(self.top)
+        dlg.title("选择导出格式")
+        dlg.configure(bg=BG)
+        dlg.resizable(False, False)
+        try:
+            if self.top.winfo_ismapped():
+                dlg.transient(self.top)
+        except tk.TclError:
+            pass
+        dlg.grab_set()
+        res = {"v": None}
+        var = tk.StringVar(value="zip")
+        tk.Label(dlg, text="导出成什么格式？", font=(FONT, 11, "bold"), fg=FG, bg=BG).pack(anchor="w", padx=16, pady=(14, 6))
+        for val, label, hint in (("zip", ".zip", "最通用，谁都能解压"),
+                                 ("mrpack", ".mrpack", "Modrinth 整合包，启动器能直接识别"),
+                                 ("rar", ".rar", "需要 WinRAR（本机已装）")):
+            r = tk.Frame(dlg, bg=BG)
+            r.pack(fill="x", padx=16, pady=2)
+            tk.Radiobutton(r, text=label, variable=var, value=val, font=(FONT, 10), fg=FG, bg=BG,
+                           selectcolor=PANEL2, activebackground=BG, activeforeground=FG,
+                           highlightthickness=0).pack(side="left")
+            tk.Label(r, text=hint, font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
+        bar = tk.Frame(dlg, bg=BG)
+        bar.pack(fill="x", padx=16, pady=(10, 14))
+
+        def ok():
+            res["v"] = var.get()
+            dlg.destroy()
+
+        ttk.Button(bar, text="开始导出", command=ok).pack(side="right")
+        ttk.Button(bar, text="取消", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        dlg.update_idletasks()
+        x = self.top.winfo_rootx() + (self.top.winfo_width() - dlg.winfo_width()) // 2
+        y = self.top.winfo_rooty() + (self.top.winfo_height() - dlg.winfo_height()) // 3
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.top.wait_window(dlg)
+        return res["v"]
+
+    def _export_deps(self, vj):
+        src = (vj.get("inheritsFrom") if isinstance(vj, dict) else "") or ""
+        deps = {"minecraft": (src.split("-")[0] or self.vid.split("-")[0])}
+        for key, pat in (("fabric-loader", r"fabric[-_ ]([\d.]+)"),
+                         ("quilt-loader", r"quilt[-_ ]([\d.]+)"),
+                         ("neoforge", r"neoforge[-_ ]([\d.]+)"),
+                         ("forge", r"forge[-_ ]([\d.]+)")):
+            m = re.search(pat, src or self.vid, re.I)
+            if m:
+                deps[key] = m.group(1)
+                break
+        return deps
+
+    def _do_export(self):
+        fmt = self._ask_export_format()
+        if not fmt:
+            return
+        name = net.sanitize_filename(self.vid) or "mcl-export"
+        types = {"zip": ("ZIP 压缩包", "*.zip"), "mrpack": ("Modrinth 整合包", "*.mrpack"),
+                 "rar": ("RAR 压缩包", "*.rar")}[fmt]
+        dest = filedialog.asksaveasfilename(parent=self.top, title="导出到",
+                                            defaultextension="." + fmt,
+                                            initialfile=f"{name}.{fmt}", filetypes=[types])
+        if not dest:
+            return
+        opts = {k: bool(v.get()) for k, v in self._export_vars.items()}
+        pd = ProgressDialog(self.top, "正在导出", "正在收集要导出的文件…", can_cancel=False)
+        q = run_async(lambda: self._run_export(opts, fmt, dest, pd))
+        poll_queue(self.top, q, lambda r: self._export_ok(pd, r),
+                   lambda e: self._export_fail(pd, e))
+
+    def _run_export(self, opts, fmt, dest, pd):
+        vj = self._version_json() or {}
+        gd = self._game_dir()
+        vdir = paths.versions_dir() / self.vid
+        exe = sys.executable if getattr(sys, "frozen", False) and str(sys.executable).lower().endswith(".exe") else None
+        pd.set_text("正在收集要导出的文件…")
+        files, note = content.collect_export(self.vid, gd, vdir, opts, launcher_exe=exe)
+        meta = {"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0",
+                "name": self.vid, "summary": f"MCL 导出的 {self.vid}",
+                "files": [], "dependencies": self._export_deps(vj),
+                "mclExport": {"version": self.vid, "sections": [k for k, v in opts.items() if v],
+                              "created": time.strftime("%Y-%m-%d %H:%M:%S")}}
+        pd.set_text(f"正在导出（{len(files)} 个文件）…")
+        pd.set(0, 0)
+        content.write_export_pack(files, dest, fmt, meta=meta,
+                                  progress=lambda m, d, t: (pd.set_text(m), pd.set(0, 0)))
+        return dest
+
+    def _export_ok(self, pd, dest):
+        pd.close()
+        try:
+            size = Path(dest).stat().st_size
+        except OSError:
+            size = 0
+        self._export_msg.config(text=f"已导出：{Path(dest).name}  {human_size(size)}")
+        messagebox.showinfo("导出完成", f"已导出到：\n{dest}\n\n大小：{human_size(size)}", parent=self.top)
+
+    def _export_fail(self, pd, err):
+        pd.close()
+        logging.getLogger("mcl.ui").exception("导出失败: %s", err)
+        messagebox.showerror("导出失败", str(err), parent=self.top)
 
     def _show_no_loader(self, tab):
         box = tk.Frame(tab, bg=PANEL2)
@@ -5962,6 +6109,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
