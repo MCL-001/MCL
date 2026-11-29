@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "181"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "182"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -5372,22 +5372,45 @@ class VersionSettings:
             self._show_no_loader(tab)
 
     # ------------------------------------------------------------ 导出（仿 PCL2）
+    @staticmethod
+    def _name_list(paths, limit=3, suffix=""):
+        """把文件/文件夹名拼成「a、b、c…等 N 个」的简短说明"""
+        names = []
+        for p in paths:
+            n = p.name
+            if suffix and n.endswith(suffix):
+                n = n[: -len(suffix)]
+            names.append(n)
+        if not names:
+            return ""
+        if len(names) <= limit:
+            return "、".join(names)
+        return "、".join(names[:limit]) + f"…等 {len(names)} 个"
+
     def _export_hint(self, key):
         """按磁盘实际情况给出该条目的说明文字（PCL 风格：标题 + 灰字）"""
         gd = Path(self._game_dir())
         try:
             if key == "mods":
-                n = len(list((gd / "mods").glob("*.jar"))) if (gd / "mods").is_dir() else 0
-                return f"共 {n} 个 Mod" if n else "没有 Mod"
+                jars = sorted((gd / "mods").glob("*.jar")) if (gd / "mods").is_dir() else []
+                if not jars:
+                    return "没有 Mod"
+                return f"共 {len(jars)} 个：{self._name_list(jars)}"
             if key == "mods_off":
-                n = len(list((gd / "mods").glob("*.jar.disabled"))) if (gd / "mods").is_dir() else 0
-                return f"共 {n} 个已禁用" if n else "没有已禁用的 Mod"
+                jars = sorted((gd / "mods").glob("*.jar.disabled")) if (gd / "mods").is_dir() else []
+                if not jars:
+                    return "没有已禁用的 Mod"
+                return f"共 {len(jars)} 个：{self._name_list(jars, suffix='.disabled')}"
             if key == "resourcepacks":
-                n = len(list((gd / "resourcepacks").iterdir())) if (gd / "resourcepacks").is_dir() else 0
-                return f"共 {n} 项" if n else "没有资源包"
+                items = sorted((gd / "resourcepacks").iterdir()) if (gd / "resourcepacks").is_dir() else []
+                if not items:
+                    return "没有资源包"
+                return f"已下载 {len(items)} 个：{self._name_list(items)}"
             if key == "shaders":
-                n = len(list((gd / "shaderpacks").iterdir())) if (gd / "shaderpacks").is_dir() else 0
-                return f"共 {n} 项" if n else "没有光影包"
+                items = sorted((gd / "shaderpacks").iterdir()) if (gd / "shaderpacks").is_dir() else []
+                if not items:
+                    return "没有光影包"
+                return f"已下载 {len(items)} 个：{self._name_list(items)}"
             if key == "saves":
                 n = len([p for p in (gd / "saves").iterdir() if p.is_dir()]) if (gd / "saves").is_dir() else 0
                 return f"共 {n} 个存档" if n else "没有存档"
@@ -5459,7 +5482,14 @@ class VersionSettings:
         if forced:
             cb.configure(state="disabled")
             v.set(True)
-        tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(12, 0))
+        if hint:
+            lab = tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
+                           justify="left", anchor="w")
+            if len(hint) > 44:
+                lab.configure(wraplength=690)
+                lab.pack(side="left", padx=(12, 8), fill="x", expand=True)
+            else:
+                lab.pack(side="left", padx=(12, 0))
         if gvar is not None and gkeys:
             v.trace_add("write", lambda *_: self._sync_export_group(gvar, gkeys))
 
@@ -6282,6 +6312,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
