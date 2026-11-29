@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "171"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "172"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -2238,6 +2238,8 @@ class MCLApp:
         msgs = []
         first = True
         multi = len(picked) > 1
+        vdir = paths.versions_dir()
+        before = {p.name for p in vdir.iterdir() if p.is_dir()}
         # Forge/NeoForge 的版本虽然自带库，但仍要原版的 client jar 与资源文件，
         # 所以任何加载器都先确保原版就绪（已存在会按 sha1 跳过，不会重复下载）
         base_needed = True
@@ -2245,7 +2247,9 @@ class MCLApp:
             msgs.append(self._install_one(sel, ver, mcver, pd, first=first,
                                           base_needed=base_needed, multi=multi))
             first = False
-        return "，".join(msgs) + f"（{mcver}）"
+        after = {p.name for p in vdir.iterdir() if p.is_dir()}
+        vids = [n for n in sorted(after - before) if n != mcver]
+        return {"msg": "，".join(msgs) + f"（{mcver}）", "vids": vids}
 
     def _install_one(self, sel, ver, mcver, pd, first=True, base_needed=True, multi=False):
         import subprocess
@@ -2368,6 +2372,11 @@ class MCLApp:
                 mods_d.mkdir(parents=True, exist_ok=True)
                 net.download(api_url, mods_d / "quilt-api.jar")
                 extra = " + Quilt API"
+        # 安装器用完即删：别让 fabric/forge/neoforge 安装器一直堆在 cache 里
+        try:
+            Path(str(jar)).unlink()
+        except Exception:  # noqa: BLE001
+            pass
         return f"已安装 {label} {ver}（{mcver}）{extra}".rstrip()
 
     LOADER_ID_NAMES = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
@@ -2507,12 +2516,22 @@ class MCLApp:
                 pass
 
     def _loader_install_done(self, pd, result):
+        msg = result.get("msg") if isinstance(result, dict) else str(result)
+        vids = result.get("vids") if isinstance(result, dict) else []
         try:
             pd.close()
         except Exception:  # noqa: BLE001
             pass
-        self._loader_msg.configure(text=str(result), fg=ACCENT)
-        messagebox.showinfo("安装完成", str(result), parent=self._visible_parent())
+        self._loader_msg.configure(text=str(msg), fg=ACCENT)
+        if vids:
+            self._select_version_everywhere(vids[0])
+        # 装完就离开「下载模组加载器」页，回到版本列表，别把用户搁在这个页面上
+        try:
+            self.show_page("home")
+            self._populate_version_tabs()
+        except Exception:  # noqa: BLE001
+            pass
+        messagebox.showinfo("安装完成", str(msg), parent=self._visible_parent())
 
     def _loader_install_err(self, pd, e):
         try:
