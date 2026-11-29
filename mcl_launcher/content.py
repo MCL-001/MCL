@@ -363,6 +363,19 @@ def modrinth_project_dependencies(project_id: str) -> list:
 
 
 # ---------------------------------------------------------------- 整合包安装
+def _unique_pack_dir(base_name: str) -> Path:
+    """整合包实例目录放在 .minecraft\\versions 下（和版本列表同一处），重名自动加 (2)(3)。"""
+    vdir = paths.versions_dir()
+    vdir.mkdir(parents=True, exist_ok=True)
+    name = net.sanitize_filename(base_name) or "整合包"
+    cand = vdir / name
+    n = 2
+    while cand.exists():
+        cand = vdir / f"{name} ({n})"
+        n += 1
+    return cand
+
+
 def install_modpack_file(pack_path: Path, name: str = None, progress=None,
                          cache_dir: Path = None) -> dict:
     """安装本地整合包(.mrpack 或 .zip)，返回实例记录 {name, dir, mc}"""
@@ -375,7 +388,7 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
         if "modrinth.index.json" in names:
             index = json.loads(z.read("modrinth.index.json").decode("utf-8"))
             inst_name = name or index.get("name") or pack_path.stem
-            inst_dir = paths.game_dir() / "modpacks" / net.sanitize_filename(inst_name)
+            inst_dir = _unique_pack_dir(inst_name)
             inst_dir.mkdir(parents=True, exist_ok=True)
             files = index.get("files", [])
             total = sum(int(f.get("fileSize") or 0) for f in files)
@@ -416,7 +429,7 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
         else:
             # 普通 zip(如 CurseForge 导出包)：直接解压
             inst_name = name or pack_path.stem
-            inst_dir = paths.game_dir() / "modpacks" / net.sanitize_filename(inst_name)
+            inst_dir = _unique_pack_dir(inst_name)
             inst_dir.mkdir(parents=True, exist_ok=True)
             members = [m for m in z.infolist() if not m.is_dir()]
             total = len(members)

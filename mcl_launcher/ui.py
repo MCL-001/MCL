@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "172"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "173"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -988,12 +988,14 @@ class SplashScreen:
             except Exception:  # noqa: BLE001
                 pass
         loader = ""
+        loader_key = ""
         if vj:
             joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
             for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
                                ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
                 if key in joined:
                     loader = label
+                    loader_key = key
                     break
         t = content.effective_type(vj, vid)
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
@@ -1009,8 +1011,9 @@ class SplashScreen:
 
         row = tk.Frame(self._pick_inner, bg=PANEL2 if self._pick_selected.get() == vid else PANEL)
         row.pack(fill="x", padx=2, pady=2)
-        # 加载器版本用加载器图标；原版按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
-        icon_key = parsed[1] if parsed else content.TYPE_ICONS.get(t, "vanilla")
+        # 加载器版本用加载器图标；整合包版本名不规范时按继承链里的加载器给图标；
+        # 原版才按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
+        icon_key = parsed[1] if parsed else (loader_key or content.TYPE_ICONS.get(t, "vanilla"))
         ph = self._loader_icon_photo(icon_key)
         if ph is not None:
             il = tk.Label(row, image=ph, bg=row.cget("bg"))
@@ -4071,8 +4074,34 @@ class MCLApp:
             mc, record.get("deps"), f"{name} {Path(pack_dir).name}")
         if not base:
             return None
-        vid = net.sanitize_filename(name) or Path(pack_dir).name
         vdir = paths.versions_dir()
+        pd_path = Path(pack_dir)
+        # 整合包实例就在 .minecraft\versions 里：版本目录与实例目录合二为一，
+        # 指针 json 直接写进这个目录，不再另建一个同名版本文件夹
+        try:
+            inside = pd_path.resolve().parent == vdir.resolve()
+        except Exception:  # noqa: BLE001
+            inside = False
+        if inside:
+            vid = pd_path.name
+            jf = pd_path / f"{vid}.json"
+            try:
+                cur = json.loads(jf.read_text(encoding="utf-8")) if jf.exists() else {}
+            except Exception:  # noqa: BLE001
+                cur = {}
+            if not isinstance(cur, dict):
+                cur = {}
+            cur.update({"id": vid, "type": "release", "inheritsFrom": base,
+                        "jar": base, "_mclModpackDir": pack_dir})
+            try:
+                jf.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+            except OSError as e:
+                logging.getLogger("mcl.ui").warning("注册整合包版本失败: %s", e)
+                return None
+            self._set_version_game_dir(vid, pack_dir)
+            record["vid"] = vid
+            return vid
+        vid = net.sanitize_filename(name) or Path(pack_dir).name
         n = 2
         while True:
             vd = vdir / vid
@@ -4285,7 +4314,11 @@ class MCLApp:
                 if jf.exists():
                     cur = json.loads(jf.read_text(encoding="utf-8"))
                     if str(cur.get("_mclModpackDir") or "") == str(inst.get("dir") or ""):
-                        shutil.rmtree(vd, ignore_errors=True)
+                        # 实例目录就在 versions 里（新式布局）：只删指针 json，不删游戏文件
+                        if vd.resolve() == Path(str(inst.get("dir") or ".")).resolve():
+                            jf.unlink()
+                        else:
+                            shutil.rmtree(vd, ignore_errors=True)
             except Exception:  # noqa: BLE001
                 pass
             p = paths.mcl_dir() / "cache" / "version_settings.json"
