@@ -5436,10 +5436,14 @@ class VersionSettings:
         cb = tk.Checkbutton(row, text=title, variable=gv, font=(FONT, 10, "bold"), fg=FG, bg=PANEL2,
                             selectcolor=PANEL2, activebackground=PANEL2, activeforeground=FG,
                             anchor="w", padx=2, highlightthickness=0, cursor="hand2",
-                            command=(lambda: gv.set(True)) if forced else (lambda: self._toggle_export_group(gv, keys, forced_keys)))
+                            command=lambda: self._toggle_export_group(gv, keys, forced_keys))
         cb.pack(side="left")
         if forced:
+            cb.pack_forget()
+            cb.destroy()
             gv.set(True)
+            tk.Label(row, text=title, font=(FONT, 10, "bold"), fg=FG, bg=PANEL2,
+                     padx=2).pack(side="left")
         tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(12, 0))
         return gv
 
