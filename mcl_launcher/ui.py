@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "174"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "175"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1973,6 +1973,8 @@ class MCLApp:
                 p = content.parse_loader_vid(d.name)
                 if not p:
                     continue
+                if self._is_modpack_version(d.name):
+                    continue  # 整合包实例目录不能按加载器版本改名
                 mc, key, ver = p
                 auto = self._canonical_ver_id(mc, key, ver)
                 if d.name == auto:
@@ -3999,6 +4001,11 @@ class MCLApp:
             names = [p.name for p in paths.versions_dir().iterdir() if p.is_dir()]
         except OSError:
             names = []
+        # 不能拿整合包自己（或别的整合包指针目录）当父版本：否则 inheritsFrom 指回自己，
+        # 合并解析拿不到客户端/库，启动时会去 BMCL 下载一个不存在的版本而 404
+        names = [n for n in names if not self._is_modpack_version(n)]
+        self_names = {n for n in names if hint and n in str(hint)}
+        names = [n for n in names if n not in self_names]
         if mc:
             cands = [n for n in names if n == mc or n.startswith(mc + "-")]
             if loader == "forge":
@@ -6109,6 +6116,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 

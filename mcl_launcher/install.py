@@ -59,6 +59,10 @@ def resolve_inherited(vj: dict, _depth: int = 0) -> dict:
     parent_id = vj.get("inheritsFrom")
     if not parent_id:
         return vj
+    if str(parent_id) == str(vj.get("id") or ""):
+        # 指针指回自己（老版本注册 bug 留下的坏 json）：合并没有意义，直接当叶子处理
+        log.warning("版本 json 的 inheritsFrom 指向自己：%s", parent_id)
+        return vj
     parent = load_local_json(parent_id)
     if not parent:
         return vj
