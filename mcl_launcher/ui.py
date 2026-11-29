@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "183"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "184"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -1614,6 +1614,12 @@ class LogWindow:
             self.top.destroy()
         except tk.TclError:
             pass
+
+    def text(self):
+        try:
+            return self.txt.get("1.0", "end").rstrip("\n")
+        except tk.TclError:
+            return ""
 
     def _poll(self):
         try:
@@ -4559,10 +4565,35 @@ class MCLApp:
         poll_queue(self.root, q, lambda code: self._game_exit(vid, code, win),
                    lambda e: self._download_err(None, f"运行 {vid} 失败", e))
 
+    def _save_crash_log(self, vid, body):
+        """把这次崩溃的运行日志存成 MCL-<版本>.log；同名已存在就依次加 (2)、(3)…"""
+        d = paths.mcl_dir() / "logs"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        base = net.sanitize_filename(f"MCL-{vid}") or "MCL-crash"
+        p = d / f"{base}.log"
+        n = 2
+        while p.exists():
+            p = d / f"{base}({n}).log"
+            n += 1
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(body)
+        except OSError:
+            return None
+        return p
+
     def _game_exit(self, vid, code, win):
         self.set_status(f"游戏 {vid} 已退出，退出码 {code}")
         try:
             win.append(f"\n===== 游戏已退出，退出码 {code} =====")
+        except Exception:  # noqa: BLE001
+            pass
+        body = ""
+        try:
+            body = win.text()
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -4570,7 +4601,10 @@ class MCLApp:
         except Exception:  # noqa: BLE001
             pass
         if code != 0:
-            messagebox.showwarning("游戏退出", f"游戏退出码 {code}（非 0）。\n可查看运行日志定位问题。", parent=self._visible_parent())
+            p = self._save_crash_log(vid, body) if body else None
+            msg = f"游戏退出码 {code}（非 0）。"
+            msg += f"\n崩溃日志已保存：\n{p}" if p else "\n可查看运行日志定位问题。"
+            messagebox.showwarning("游戏退出", msg, parent=self._visible_parent())
 
     # ================================================================ JDK
     def install_one_jdk(self, ver, then_launch=None):
@@ -6381,6 +6415,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
