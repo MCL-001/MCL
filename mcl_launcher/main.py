@@ -178,6 +178,26 @@ def _acquire_single_instance():
 _LOCK_FILE = None  # noqa: F841
 
 
+def _apply_app_icon(root):
+    """窗口/任务栏图标：优先 exe 旁边的 MCL.ico，再退回 MCL\icons\MCL.ico。"""
+    try:
+        import sys
+        from pathlib import Path
+
+        from . import paths as _paths
+        cands = []
+        if getattr(sys, "frozen", False):
+            cands.append(Path(sys.executable).with_name("MCL.ico"))
+        cands.append(_paths.mcl_dir() / "icons" / "MCL.ico")
+        cands.append(Path(__file__).resolve().parent.parent / "MCL.ico")
+        for p in cands:
+            if p.is_file():
+                root.iconbitmap(default=str(p))
+                return
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_gui() -> int:
     import tkinter as tk
 
@@ -200,6 +220,7 @@ def run_gui() -> int:
     paths.ensure_dirs()
     root = tk.Tk()
     root.withdraw()
+    _apply_app_icon(root)
 
     def _exc_cb(exc, val, tb):
         import traceback
