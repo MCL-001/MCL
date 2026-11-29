@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "180"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "181"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -5371,35 +5371,161 @@ class VersionSettings:
         if not loader:
             self._show_no_loader(tab)
 
-    # ------------------------------------------------------------ 导出
-    def _export_row(self, parent, key, label, hint, forced=False):
+    # ------------------------------------------------------------ 导出（仿 PCL2）
+    def _export_hint(self, key):
+        """按磁盘实际情况给出该条目的说明文字（PCL 风格：标题 + 灰字）"""
+        gd = Path(self._game_dir())
+        try:
+            if key == "mods":
+                n = len(list((gd / "mods").glob("*.jar"))) if (gd / "mods").is_dir() else 0
+                return f"共 {n} 个 Mod" if n else "没有 Mod"
+            if key == "mods_off":
+                n = len(list((gd / "mods").glob("*.jar.disabled"))) if (gd / "mods").is_dir() else 0
+                return f"共 {n} 个已禁用" if n else "没有已禁用的 Mod"
+            if key == "resourcepacks":
+                n = len(list((gd / "resourcepacks").iterdir())) if (gd / "resourcepacks").is_dir() else 0
+                return f"共 {n} 项" if n else "没有资源包"
+            if key == "shaders":
+                n = len(list((gd / "shaderpacks").iterdir())) if (gd / "shaderpacks").is_dir() else 0
+                return f"共 {n} 项" if n else "没有光影包"
+            if key == "saves":
+                n = len([p for p in (gd / "saves").iterdir() if p.is_dir()]) if (gd / "saves").is_dir() else 0
+                return f"共 {n} 个存档" if n else "没有存档"
+            if key == "screenshots":
+                n = len(list((gd / "screenshots").glob("*.png"))) if (gd / "screenshots").is_dir() else 0
+                return f"共 {n} 张" if n else "没有截图"
+            if key == "maps":
+                n = len(list((gd / "saves").glob("*/data/map_*"))) if (gd / "saves").is_dir() else 0
+                return f"共 {n} 个地图" if n else "没有已创建的地图"
+            if key == "servers":
+                return "servers.dat" if (gd / "servers.dat").is_file() else "没有服务器列表"
+            if key == "launcher":
+                return "MCL.exe"
+            if key == "body":
+                return f"本版本 · {self.vid}"
+            if key == "vcfg":
+                return "独立版本设置"
+            if key == "personal":
+                return "options.txt 等"
+            if key == "modcfg":
+                return "config、defaultconfigs"
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    def _toggle_export_group(self, gv, keys, forced_keys=()):
+        on = bool(gv.get())
+        for k in keys:
+            if k in forced_keys:
+                continue
+            try:
+                self._export_vars[k].set(on)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _sync_export_group(self, gvar, keys):
+        try:
+            gvar.set(any(self._export_vars[k].get() for k in keys))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _export_group(self, parent, title, keys, hint, var=None, forced_keys=(), forced=False):
+        gv = var if var is not None else tk.BooleanVar(value=True)
+        row = tk.Frame(parent, bg=PANEL2)
+        row.pack(fill="x", pady=(7, 1))
+        cb = tk.Checkbutton(row, text=title, variable=gv, font=(FONT, 10, "bold"), fg=FG, bg=PANEL2,
+                            selectcolor=PANEL2, activebackground=PANEL2, activeforeground=FG,
+                            anchor="w", padx=2, highlightthickness=0, cursor="hand2",
+                            command=(lambda: gv.set(True)) if forced else (lambda: self._toggle_export_group(gv, keys, forced_keys)))
+        cb.pack(side="left")
+        if forced:
+            gv.set(True)
+        tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(12, 0))
+        return gv
+
+    def _export_child(self, parent, key, label, hint, gvar=None, gkeys=None, forced=False):
         v = tk.BooleanVar(value=True if forced else (key in content.EXPORT_DEFAULT_ON))
         self._export_vars[key] = v
-        row = tk.Frame(parent, bg=PANEL)
+        row = tk.Frame(parent, bg=PANEL2)
         row.pack(fill="x", pady=1)
-        cb = tk.Checkbutton(row, text=label, variable=v, font=(FONT, 10), fg=FG, bg=PANEL,
-                            selectcolor=PANEL2, activebackground=PANEL, activeforeground=FG,
-                            anchor="w", padx=2, highlightthickness=0)
-        cb.pack(side="left")
+        cb = tk.Checkbutton(row, text=label, variable=v, font=(FONT, 10), fg=FG, bg=PANEL2,
+                            selectcolor=PANEL2, activebackground=PANEL2, activeforeground=FG,
+                            anchor="w", padx=2, highlightthickness=0, cursor="hand2")
+        cb.pack(side="left", padx=(26, 0))
         if forced:
             cb.configure(state="disabled")
             v.set(True)
-        tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left", padx=(12, 0))
+        tk.Label(row, text=hint, font=(FONT, 9), fg=FG_DIM, bg=PANEL2).pack(side="left", padx=(12, 0))
+        if gvar is not None and gkeys:
+            v.trace_add("write", lambda *_: self._sync_export_group(gvar, gkeys))
 
     def _build_export(self, nb):
         tab = tk.Frame(nb, bg=PANEL)
         nb.add(tab, text="导出")
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_rowconfigure(1, weight=1)
         self._export_vars = {}
-        head = tk.Frame(tab, bg=PANEL)
-        head.pack(fill="x", padx=16, pady=(14, 0))
-        tk.Label(head, text="导出这个版本", font=("Segoe UI", 14, "bold"), fg=ACCENT, bg=PANEL).pack(anchor="w")
-        tk.Label(tab, text="勾选要一起带走的内容；点「开始导出」后再选格式（.zip / .mrpack / .rar）。",
-                 font=(FONT, 9), fg=FG_DIM, bg=PANEL, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+        names = {k: l for k, l, _h in content.EXPORT_SECTIONS}
 
-        box = tk.Frame(tab, bg=PANEL)
-        box.pack(fill="both", expand=True, padx=16, pady=(8, 4))
-        for key, label, hint in content.EXPORT_SECTIONS:
-            self._export_row(box, key, label, hint, forced=(key == "body"))
+        # 顶部：整合包名称 + 整合包版本
+        top = tk.Frame(tab, bg=PANEL)
+        top.grid(row=0, column=0, sticky="ew", padx=16, pady=(10, 6))
+        tk.Label(top, text="整合包名称", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left")
+        self._export_name = tk.StringVar(value=self.vid)
+        tk.Entry(top, textvariable=self._export_name, font=(FONT, 10), bg=PANEL2, fg=FG, relief="flat",
+                 insertbackground=FG, width=32).pack(side="left", padx=(8, 20), ipady=4)
+        tk.Label(top, text="整合包版本", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left")
+        self._export_ver = tk.StringVar(value="1.0.0")
+        tk.Entry(top, textvariable=self._export_ver, font=(FONT, 10), bg=PANEL2, fg=FG, relief="flat",
+                 insertbackground=FG, width=10).pack(side="left", padx=(8, 0), ipady=4)
+
+        # 导出内容清单（树状：分组 → 子项，可滚动）
+        card = tk.Frame(tab, bg=PANEL2)
+        tk.Label(card, text="导出内容清单", font=(FONT, 11, "bold"), fg=FG, bg=PANEL2).pack(anchor="w", padx=12, pady=(6, 2))
+        wrap = tk.Frame(card, bg=PANEL2)
+        wrap.pack(fill="both", expand=True, padx=(10, 4), pady=(0, 6))
+        cv = tk.Canvas(wrap, bg=PANEL2, highlightthickness=0, bd=0, takefocus=0)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(cv, bg=PANEL2)
+        _win = cv.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(_win, width=e.width))
+
+        def _wheel(e):
+            try:
+                cv.yview_scroll(int(-e.delta / 120), "units")
+            except Exception:  # noqa: BLE001
+                pass
+            return "break"
+
+        for w in (cv, body):
+            w.bind("<MouseWheel>", _wheel)
+
+        # 游戏本体（强制导出，勾状态固定）
+        self._export_vars["body"] = tk.BooleanVar(value=True)
+        gv1 = self._export_group(body, "游戏本体", ("vcfg", "personal", "maps"),
+                                 self._export_hint("body"), var=self._export_vars["body"], forced=True)
+        g1 = ("vcfg", "personal", "maps")
+        for k in g1:
+            self._export_child(body, k, names.get(k, k), self._export_hint(k) or "", gvar=gv1, gkeys=g1)
+        g2 = ("mods", "mods_off", "modcfg")
+        gv2 = self._export_group(body, "Mod", g2, "")
+        for k in g2:
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv2, gkeys=g2)
+        g3 = ("resourcepacks", "shaders")
+        gv3 = self._export_group(body, "资源包与光影", g3, "")
+        for k in g3:
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv3, gkeys=g3)
+        g4 = ("saves", "screenshots", "servers", "launcher")
+        gv4 = self._export_group(body, "其他内容", g4, "")
+        for k in g4:
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv4, gkeys=g4)
+        for gv, gkeys in ((gv2, g2), (gv3, g3), (gv4, g4)):
+            self._sync_export_group(gv, gkeys)
+
         # 装了什么就默认勾什么：光影包 / 已绘制的地图
         gd = Path(self._game_dir())
         for key, sub, pat in (("shaders", "shaderpacks", "*"), ("maps", "saves", "*/data/map_*")):
@@ -5407,11 +5533,45 @@ class VersionSettings:
             if has:
                 self._export_vars[key].set(True)
 
+        # 开始导出（先占底部，保证不被裁掉）
         bottom = tk.Frame(tab, bg=PANEL)
-        bottom.pack(fill="x", padx=16, pady=(4, 12))
-        ttk.Button(bottom, text="开始导出", command=self._do_export).pack(side="left")
+        bottom.grid(row=3, column=0, sticky="ew", padx=16, pady=(2, 8))
+        tk.Button(bottom, text="开始导出", command=self._do_export, bg=ACCENT, fg="#ffffff",
+                  activebackground=ACCENT, activeforeground="#ffffff", relief="flat",
+                  font=(FONT, 11, "bold"), padx=30, pady=5, cursor="hand2",
+                  highlightthickness=0).pack(side="left")
         self._export_msg = tk.Label(bottom, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
-        self._export_msg.pack(side="left", padx=10)
+        self._export_msg.pack(side="left", padx=12)
+
+        # 高级选项（折叠）
+        self._adv_open = tk.BooleanVar(value=False)
+        advwrap = tk.Frame(tab, bg=PANEL)
+        advwrap.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 0))
+        tk.Checkbutton(advwrap, text="高级选项", variable=self._adv_open, font=(FONT, 10), fg=FG_DIM,
+                       bg=PANEL, selectcolor=PANEL2, activebackground=PANEL, activeforeground=FG,
+                       anchor="w", highlightthickness=0, cursor="hand2",
+                       command=self._toggle_adv).pack(anchor="w")
+        self._adv_box = tk.Frame(advwrap, bg=PANEL)
+        row = tk.Frame(self._adv_box, bg=PANEL)
+        row.pack(anchor="w", padx=(26, 0), pady=(2, 0))
+        tk.Label(row, text="导出格式", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left")
+        self._export_fmt = tk.StringVar(value="zip")
+        ttk.Combobox(row, textvariable=self._export_fmt, values=["zip", "mrpack", "rar"],
+                     state="readonly", width=9).pack(side="left", padx=(8, 14))
+        tk.Label(row, text="zip 最通用；mrpack 供 Modrinth 启动器识别；rar 需要 WinRAR",
+                 font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="left")
+
+        # 最后才 pack 清单卡片：底部按钮与高级选项先占位，卡片只吃剩余空间
+        card.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 4))
+
+    def _toggle_adv(self):
+        try:
+            if self._adv_open.get():
+                self._adv_box.pack(anchor="w", fill="x")
+            else:
+                self._adv_box.pack_forget()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _ask_export_format(self):
         dlg = tk.Toplevel(self.top)
@@ -5466,10 +5626,12 @@ class VersionSettings:
         return deps
 
     def _do_export(self):
-        fmt = self._ask_export_format()
-        if not fmt:
-            return
-        name = net.sanitize_filename(self.vid) or "mcl-export"
+        fmt = (self._export_fmt.get() or "zip").strip().lower()
+        if fmt not in ("zip", "mrpack", "rar"):
+            fmt = "zip"
+        pack_name = (self._export_name.get() or "").strip() or self.vid
+        pack_ver = (self._export_ver.get() or "").strip() or "1.0.0"
+        name = net.sanitize_filename(pack_name) or "mcl-export"
         types = {"zip": ("ZIP 压缩包", "*.zip"), "mrpack": ("Modrinth 整合包", "*.mrpack"),
                  "rar": ("RAR 压缩包", "*.rar")}[fmt]
         dest = filedialog.asksaveasfilename(parent=self.top, title="导出到",
@@ -5479,19 +5641,19 @@ class VersionSettings:
             return
         opts = {k: bool(v.get()) for k, v in self._export_vars.items()}
         pd = ProgressDialog(self.top, "正在导出", "正在收集要导出的文件…", can_cancel=False)
-        q = run_async(lambda: self._run_export(opts, fmt, dest, pd))
+        q = run_async(lambda: self._run_export(opts, fmt, dest, pd, pack_name, pack_ver))
         poll_queue(self.top, q, lambda r: self._export_ok(pd, r),
                    lambda e: self._export_fail(pd, e))
 
-    def _run_export(self, opts, fmt, dest, pd):
+    def _run_export(self, opts, fmt, dest, pd, pack_name=None, pack_ver=None):
         vj = self._version_json() or {}
         gd = self._game_dir()
         vdir = paths.versions_dir() / self.vid
         exe = sys.executable if getattr(sys, "frozen", False) and str(sys.executable).lower().endswith(".exe") else None
         pd.set_text("正在收集要导出的文件…")
         files, note = content.collect_export(self.vid, gd, vdir, opts, launcher_exe=exe)
-        meta = {"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0",
-                "name": self.vid, "summary": f"MCL 导出的 {self.vid}",
+        meta = {"formatVersion": 1, "game": "minecraft", "versionId": pack_ver or "1.0.0",
+                "name": pack_name or self.vid, "summary": f"MCL 导出的 {self.vid}",
                 "files": [], "dependencies": self._export_deps(vj),
                 "mclExport": {"version": self.vid, "sections": [k for k, v in opts.items() if v],
                               "created": time.strftime("%Y-%m-%d %H:%M:%S")}}
@@ -6116,6 +6278,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 
