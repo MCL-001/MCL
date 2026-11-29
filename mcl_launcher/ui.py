@@ -35,7 +35,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "170"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "171"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -4114,6 +4114,36 @@ class MCLApp:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _pack_busy(self):
+        busy = getattr(self, "_packs_installing", None)
+        if busy is None:
+            busy = self._packs_installing = set()
+        return busy
+
+    def _archive_pack_file(self, pack_file, record):
+        """把下载下来的整合包文件从 cache\\packs 移进它自己的实例目录，别一直堆在缓存里。"""
+        try:
+            src = Path(str(pack_file))
+            ddir = Path(str(record.get("dir") or ""))
+            if not src.is_file() or not ddir.is_dir():
+                return
+            dst = ddir / src.name
+            if dst.exists():
+                dst.unlink()
+            shutil.move(str(src), str(dst))
+        except Exception as e:  # noqa: BLE001
+            log_warn = getattr(self, "set_status", None)
+            if log_warn:
+                log_warn(f"整合包文件归档失败：{e}")
+
+    def _add_instance(self, record):
+        """往整合包列表里登记；同一个目录只留一条，装完才加。"""
+        d = str(record.get("dir") or "")
+        self.instances = [i for i in self.instances if str(i.get("dir") or "") != d]
+        self.instances.append(record)
+        self.cfg.set("instances", self.instances)
+        self.cfg.save()
+
     def _install_modpack_hit(self, hit, loaders=None, fileinfo=None):
         name = hit.get("title", "")
         if not messagebox.askokcancel(
@@ -4124,7 +4154,14 @@ class MCLApp:
             self.set_status("已取消安装")
             self._dl_release()
             return
+        key = str(hit.get("project_id") or name)
+        busy = self._pack_busy()
+        if key in busy:
+            self.set_status(f"「{name}」正在安装中，等它装完再来")
+            self._dl_release()
+            return
         pd = ProgressDialog(self._visible_parent(), f"安装整合包 {name}", "正在下载整合包…")
+        busy.add(key)
 
         def work():
             cache = paths.mcl_dir() / "cache" / "packs"
@@ -4135,16 +4172,16 @@ class MCLApp:
                          progress=lambda d, t: (pd.set_text(f"下载整合包 {d // 1048576}MB"), pd.set(d, t)))
             record = content.install_modpack_file(pack_file, name=name, progress=lambda m, d, t: (pd.set_text(m), pd.set(d, t)))
             record["source"] = "modrinth"
+            self._archive_pack_file(pack_file, record)
             return record
 
         def done(record):
+            busy.discard(key)
             try:
                 pd.close()
             except Exception:  # noqa: BLE001
                 pass
-            self.instances.append(record)
-            self.cfg.set("instances", self.instances)
-            self.cfg.save()
+            self._add_instance(record)
             vid = self._register_modpack_version(record)
             if vid:
                 self._select_version_everywhere(vid)
@@ -4164,8 +4201,12 @@ class MCLApp:
                     parent=self._visible_parent())
             self._dl_release()
 
-        q = run_async(work, on_done=done, on_error=lambda e: self._download_err(pd, f"安装 {name} 失败", e))
-        poll_queue(self.root, q, done, lambda e: self._download_err(pd, f"安装 {name} 失败", e))
+        def fail(e):
+            busy.discard(key)
+            self._download_err(pd, f"安装 {name} 失败", e)
+
+        q = run_async(work, on_done=done, on_error=fail)
+        poll_queue(self.root, q, done, fail)
 
     def install_modpack_file(self):
         path = filedialog.askopenfilename(
@@ -4177,17 +4218,24 @@ class MCLApp:
         q = run_async(lambda: content.install_modpack_file(path),
                       on_done=lambda r: self._download_done(pd, f"整合包「{r['name']}」已安装"),
                       on_error=lambda e: self._download_err(pd, "安装失败", e))
-        poll_queue(self.root, q, lambda r: self._install_local_done(pd, r), lambda e: self._download_err(pd, "安装失败", e))
+        poll_queue(self.root, q, lambda r: self._install_local_done(pd, r, path),
+                   lambda e: self._download_err(pd, "安装失败", e))
 
-    def _install_local_done(self, pd, record):
+    def _install_local_done(self, pd, record, src_path=None):
         try:
             pd.close()
         except Exception:  # noqa: BLE001
             pass
         record["source"] = "local"
-        self.instances.append(record)
-        self.cfg.set("instances", self.instances)
-        self.cfg.save()
+        # 本地选的包原文件不动，只往实例目录里留一份副本，方便日后重装/迁移
+        try:
+            if src_path and Path(str(src_path)).is_file():
+                ddir = Path(str(record.get("dir") or ""))
+                if ddir.is_dir():
+                    shutil.copy2(str(src_path), str(ddir / Path(str(src_path)).name))
+        except Exception:  # noqa: BLE001
+            pass
+        self._add_instance(record)
         vid = self._register_modpack_version(record)
         if vid:
             self._select_version_everywhere(vid)
