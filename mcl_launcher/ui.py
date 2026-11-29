@@ -36,7 +36,7 @@ ERR = "#f85149"
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "184"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_BUILD = "185"           # 内部构建号，每次打包递增，仅用于部署追踪
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
@@ -6097,9 +6097,17 @@ class ContentDetail:
 
     @staticmethod
     def _norm_gv(gv):
-        # 1.21.8 → 1.21；26.4-snapshot-10 → 26.4（按大版本筛选，点一次管全部子版本）
-        m = re.match(r"^(\d+)\.(\d+)", str(gv).strip())
-        return f"{m.group(1)}.{m.group(2)}" if m else str(gv).strip()
+        # 正式版本保留完整版本号（1.12.2 仍是 1.12.2，不再压成 1.12，否则 1.11.2 的文件会被算进 1.12）；
+        # 带后缀的快照/预览（26.4-snapshot-10、1.21-Snapshot）仍归到大版本，避免按钮一排几百个
+        s = str(gv).strip()
+        m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?$", s)
+        if m:
+            out = f"{m.group(1)}.{m.group(2)}"
+            if m.group(3):
+                out += f".{m.group(3)}"
+            return out
+        m2 = re.match(r"^(\d+)\.(\d+)", s)
+        return f"{m2.group(1)}.{m2.group(2)}" if m2 else s
 
     @staticmethod
     def _gv_sort_key(g):
@@ -6382,9 +6390,6 @@ class ContentDetail:
             vnum = v.get("version_number", "")
             preview = "预览版" if any(k in vnum.lower() for k in ("preview", "beta", "alpha", "rc")) else ""
             head = f"{loader_label} {gv}"
-            # 筛了具体版本：只写这个版本（每个文件对应自己的版本，不再压成区间）
-            if self.filter != "全部":
-                head = f"{loader_label} {self.filter}"
             tk.Label(text, text=f"{head}{(' ' + preview) if preview else ''}",
                      font=(FONT, 10, "bold"), fg=FG, bg=PANEL, anchor="w").pack(fill="x")
             tk.Label(text, text=f"{vnum}  ·  {v.get('date', '')}", font=(FONT, 8), fg=FG_DIM, bg=PANEL, anchor="w").pack(fill="x")
