@@ -22,6 +22,7 @@ def main(argv=None) -> int:
     parser.add_argument("--smoke", action="store_true", help="无头界面冒烟测试并退出")
     parser.add_argument("--iconcheck", action="store_true", help="验证图标解码链路并退出")
     parser.add_argument("--updatecheck", action="store_true", help="查询 GitHub 新版本并打印结果")
+    parser.add_argument("--integritycheck", action="store_true", help="运行完整性自检并打印结果")
     parser.add_argument("--root", default=None, help="覆盖应用根目录(测试用)")
     args = parser.parse_args(argv)
 
@@ -43,6 +44,8 @@ def main(argv=None) -> int:
         return _iconcheck()
     if args.updatecheck:
         return _updatecheck()
+    if args.integritycheck:
+        return _integritycheck()
     return run_gui()
 
 
@@ -155,6 +158,18 @@ def _smoke() -> int:
         return 2
 
 
+def _integritycheck() -> int:
+    """--integritycheck：手动跑一遍启动自检并打印结果"""
+    from . import integrity
+    restored, rebuilt, notes = integrity.run()
+    print("恢复文件:", restored if restored else "无")
+    print("重建仓库:", rebuilt)
+    for n in notes:
+        print("  " + n)
+    print("INTEGRITYCHECK OK")
+    return 0
+
+
 def _acquire_single_instance():
     """单实例互斥锁（Windows msvcrt 文件锁）。重复启动时返回 False。"""
     global _LOCK_FILE
@@ -221,6 +236,13 @@ def run_gui() -> int:
     root = tk.Tk()
     root.withdraw()
     _apply_app_icon(root)
+
+    # 静默自检：源码被改/被删自动恢复，.git 缺失或损坏自动重建（失败也不挡启动）
+    try:
+        from . import integrity
+        integrity.run()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("mcl.main").exception("启动自检异常，已忽略")
 
     def _exc_cb(exc, val, tb):
         import traceback
