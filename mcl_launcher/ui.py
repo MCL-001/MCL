@@ -2703,28 +2703,30 @@ class MCLApp:
         bottom.pack(fill="x", padx=10, pady=(0, 10))
         if key == "modpack":
             ttk.Button(bottom, text="安装已有整合包…", command=self.install_modpack_file).pack(side="left", padx=(0, 8))
-            self.instances_frame = tk.LabelFrame(bottom, text="已安装整合包", bg=BG, fg=ACCENT)
-            self.instances_frame.pack(fill="x", pady=(8, 0))
-            self._build_instances_area()
+            # 装好的整合包会直接成为启动页版本列表里的一项，这里不再重复列一遍
+            self.instances_frame = None
         else:
             tk.Label(bottom, text="搜索后点卡片右侧「下载」按钮安装到对应目录",
                      font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
 
     def _build_instances_area(self):
-        for w in self.instances_frame.winfo_children():
+        frame = getattr(self, "instances_frame", None)
+        if frame is None or not frame.winfo_exists():
+            return
+        for w in frame.winfo_children():
             w.destroy()
         if not self.instances:
-            tk.Label(self.instances_frame, text="还没有安装整合包。可点击上方「安装已有整合包」选择 .mrpack/.zip 文件，或在搜索结果中下载整合包。",
+            tk.Label(frame, text="还没有安装整合包。可点击上方「安装已有整合包」选择 .mrpack/.zip 文件，或在搜索结果中下载整合包。",
                      font=(FONT, 9), fg=FG_DIM, bg=BG).pack(anchor="w", padx=8, pady=4)
             return
-        itree = ttk.Treeview(self.instances_frame, columns=("名称", "游戏版本", "目录"), show="headings", height=4)
+        itree = ttk.Treeview(frame, columns=("名称", "游戏版本", "目录"), show="headings", height=4)
         for c, wd in (("名称", 160), ("游戏版本", 100), ("目录", 420)):
             itree.heading(c, text=c)
             itree.column(c, width=wd, anchor="w")
         for inst in self.instances:
             itree.insert("", "end", values=(inst.get("name", ""), inst.get("mc", ""), inst.get("dir", "")))
         itree.pack(side="left", fill="x", expand=True, padx=8, pady=4)
-        btns = tk.Frame(self.instances_frame, bg=BG)
+        btns = tk.Frame(frame, bg=BG)
         btns.pack(side="left", padx=8)
 
         def sel_inst():
