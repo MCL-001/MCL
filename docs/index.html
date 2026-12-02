@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -315,6 +315,7 @@
     <div class="nav-links">
       <a href="#features">功能</a>
       <a href="#download">下载</a>
+      <a href="#lan">联机</a>
       <a href="#start">使用</a>
       <a href="#faq">常见问题</a>
     </div>
@@ -325,19 +326,19 @@
 <main class="wrap">
 
   <div class="hero">
-    <span class="badge"><span class="dot"></span> 正式版 1.0.00.00 · 构建 186</span>
+    <span class="badge"><span class="dot"></span> 正式版 1.0.00.00 · 构建 187</span>
     <h1>MCL，<em>轻</em>到能塞进任何一台电脑的<br>Minecraft 启动器</h1>
     <p class="lead">单文件 exe，不用装 Python、不用装 Java 环境检测工具。双击就能下版本、装 Forge / Fabric、找模组和光影，界面密度按 PCL2 的手感来做。</p>
     <div class="actions">
       <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">
-        ⬇ 下载 MCL.exe <span style="font-weight:400;opacity:.75">15.3 MB</span>
+        ⬇ 下载 MCL.exe <span style="font-weight:400;opacity:.75">22.6 MB</span>
       </a>
       <a class="btn btn-alt" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
     </div>
     <div class="meta-line">Windows 64 位 · 免安装 · 完全免费 · 开源仓库 <code>MCL-001/MCL</code></div>
 
     <div class="stats">
-      <div class="stat"><b>15.3 MB</b><span>单文件，无运行库依赖</span></div>
+      <div class="stat"><b>22.6 MB</b><span>单文件，内置联机内核</span></div>
       <div class="stat"><b>2 源</b><span>Modrinth + CurseForge</span></div>
       <div class="stat"><b>5+</b><span>Forge / Fabric / Quilt / NeoForge / OptiFine</span></div>
       <div class="stat"><b>0 元</b><span>免费发布，无广告无捆绑</span></div>
@@ -390,11 +391,11 @@
     </div>
     <div class="dl">
       <div class="dl-main">
-        <h3>MCL.exe · 构建 186</h3>
+        <h3>MCL.exe · 构建 187</h3>
         <p class="sub">Windows 64 位单文件，下载后双击运行，启动器数据放在 exe 同目录。</p>
         <div class="dl-list">
           <div class="dl-item">
-            <div><div class="t">主下载（GitHub Release）</div><div class="d">16,076,110 字节 · 最新构建</div></div>
+            <div><div class="t">主下载（GitHub Release）</div><div class="d">23,748,129 字节 · 最新构建，含联机内核</div></div>
             <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载</a>
           </div>
           <div class="dl-item">
@@ -409,7 +410,7 @@
         <div class="sha">
           SHA256 校验值（PowerShell：<code>Get-FileHash MCL.exe -Algorithm SHA256</code>）
           <div class="sha-box">
-            <input id="sha" readonly value="29771ebea20bb7eb07026214e36f8759c2a57d1b76d0d9315dfcfaac146ab3b0">
+            <input id="sha" readonly value="06ee4e9d718c61ff0de79f8eaf84dc0919cb0e5843c19cc4290d0ddd2afa1252">
             <button id="copy">复制</button>
           </div>
         </div>
@@ -424,6 +425,31 @@
         <p>· 下载后若被 SmartScreen 拦一下，选「更多信息 → 仍要运行」<br>
            · exe 放在哪个文件夹，游戏和配置就落在哪，建议单独建个目录<br>
            · 更新新版本时直接覆盖 exe，配置和存档不会丢</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="lan">
+    <div class="sec-head">
+      <h2>和朋友联机</h2>
+      <p>陶瓦联机已经打进启动器里了：点顶栏「联机」直接开房，不用另外下东西，也不用开浏览器。</p>
+    </div>
+    <div class="dl">
+      <div class="dl-main">
+        <h3>内置陶瓦联机 · Terracotta v0.4.2</h3>
+        <p class="sub">基于 EasyTier 的 P2P 直连，不用公网 IP、不用端口映射。启动器里自带联机大厅：建房、拿邀请码、加入、看房间里都有谁，全在同一个界面。</p>
+        <div class="steps" style="margin-top:16px">
+          <div class="step"><h4>房主开局域网</h4><p>进存档 → Esc →「对局域网开放」，端口启动器自己会扫到。</p></div>
+          <div class="step"><h4>房主建房</h4><p>顶栏点「联机」→「创建房间」，把邀请码发给朋友。</p></div>
+          <div class="step"><h4>房客加入</h4><p>填邀请码点「加入」，连上后「多人游戏」列表里直接出现房间。</p></div>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px">
+        <h3 style="margin:0">说明</h3>
+        <p>· 联机内核随启动器打包，不用单独安装，删启动器就一起没了<br>
+           · 连接质量看双方网络，P2P 打不通时会走中转<br>
+           · 朋友用 HMCL / PCL / FCL，输入同一个邀请码也能进来<br>
+           · 内核是官方原版二进制，AGPL-3.0，作者 Burning_TNT</p>
       </div>
     </div>
   </section>
@@ -453,7 +479,7 @@
       </div>
       <div class="q">
         <button>和 PCL2 有什么区别？<span class="sign">+</span></button>
-        <div class="a">MCL 是单文件 Python 打包的小工具，体积更小、启动更快，界面信息密度照着 PCL2 做，功能覆盖下载、加载器、内容搜索、整合包和启动；没有 PCL2 那么全的进阶功能（比如自定义安装脚本、联机模块）。</div>
+        <div class="a">MCL 是单文件 Python 打包的小工具，体积更小、启动更快，界面信息密度照着 PCL2 做，功能覆盖下载、加载器、内容搜索、整合包和启动；没有 PCL2 那么全的进阶功能（比如自定义安装脚本、自己装外部插件）；联机是内置的，不用另装。</div>
       </div>
       <div class="q">
         <button>会收集我的数据吗？<span class="sign">+</span></button>
