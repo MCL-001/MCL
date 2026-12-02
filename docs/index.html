@@ -157,88 +157,122 @@
   .drawer-foot{padding:12px 18px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
   .drawer-foot a{color:var(--green)}
   /* ===== 液态玻璃主题 ===== */
-  body{background:#070e0b;position:relative;overflow-x:hidden}
-  .lq-bg{position:fixed;inset:-12vmax;z-index:-3;pointer-events:none;overflow:hidden}
-  .lq-bg .blob{position:absolute;border-radius:50%;filter:blur(72px);opacity:.7;mix-blend-mode:screen;
-    animation:floaty 26s ease-in-out infinite alternate}
-  .lq-bg .b1{width:62vmax;height:62vmax;left:-16vmax;top:-20vmax;
-    background:radial-gradient(circle at 40% 38%,#35e58f,#0a6b40 58%,transparent 72%)}
-  .lq-bg .b2{width:52vmax;height:52vmax;right:-14vmax;top:6vmax;
-    background:radial-gradient(circle at 55% 45%,#3ad9ff,#0a5c74 58%,transparent 74%);animation-duration:32s;animation-delay:-6s}
-  .lq-bg .b3{width:58vmax;height:58vmax;left:18vmax;bottom:-26vmax;
-    background:radial-gradient(circle at 50% 50%,#8a7bff,#2b1f7a 58%,transparent 74%);opacity:.5;animation-duration:38s;animation-delay:-14s}
-  .lq-bg .b4{width:40vmax;height:40vmax;right:6vmax;bottom:-12vmax;
-    background:radial-gradient(circle at 50% 50%,#b8ff6a,#3f7a18 60%,transparent 76%);opacity:.42;animation-duration:24s;animation-delay:-9s}
+  body{background:#050b09;position:relative;overflow-x:hidden;
+    background-image:
+      radial-gradient(110vmax 80vmax at 6% -12%, rgba(0,229,160,.22), transparent 62%),
+      radial-gradient(90vmax 70vmax at 98% 4%, rgba(0,150,255,.20), transparent 64%),
+      radial-gradient(90vmax 80vmax at 52% 112%, rgba(123,97,255,.24), transparent 66%)}
+  .lq-bg{position:fixed;inset:-14vmax;z-index:-3;pointer-events:none;overflow:hidden}
+  .lq-bg .blob{position:absolute;border-radius:50%;filter:blur(64px);opacity:.85;mix-blend-mode:screen;
+    animation:floaty 30s ease-in-out infinite alternate}
+  .lq-bg .b1{width:66vmax;height:66vmax;left:-18vmax;top:-22vmax;
+    background:radial-gradient(circle at 42% 38%,#19f0a6,#046b46 56%,transparent 70%)}
+  .lq-bg .b2{width:58vmax;height:58vmax;right:-16vmax;top:2vmax;
+    background:radial-gradient(circle at 55% 45%,#00c2ff,#075e8c 56%,transparent 72%);animation-duration:34s;animation-delay:-6s}
+  .lq-bg .b3{width:64vmax;height:64vmax;left:14vmax;bottom:-30vmax;
+    background:radial-gradient(circle at 50% 50%,#8f7bff,#2a1d84 56%,transparent 72%);opacity:.68;animation-duration:40s;animation-delay:-16s}
+  .lq-bg .b4{width:44vmax;height:44vmax;right:4vmax;bottom:-14vmax;
+    background:radial-gradient(circle at 50% 50%,#ff7ad9,#8c1f66 58%,transparent 74%);opacity:.42;animation-duration:26s;animation-delay:-9s}
   @keyframes floaty{
     0%{transform:translate3d(0,0,0) scale(1)}
     50%{transform:translate3d(4vmax,-3vmax,0) scale(1.12)}
     100%{transform:translate3d(-3vmax,4vmax,0) scale(.94)}
   }
   .lq-bg::after{content:"";position:absolute;inset:0;
-    background:radial-gradient(120vmax 90vmax at 50% 30%,rgba(7,14,11,.10),rgba(7,14,11,.62) 70%,rgba(7,14,11,.86))}
+    background:radial-gradient(120vmax 95vmax at 50% 18%,rgba(5,12,10,.32),rgba(5,12,10,.72) 64%,rgba(5,12,10,.9))}
   .lq-noise{position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:.045;mix-blend-mode:overlay;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
-  .lq-spec{position:fixed;left:0;top:0;width:520px;height:520px;margin:-260px 0 0 -260px;z-index:-1;
-    pointer-events:none;border-radius:50%;transform:translate3d(var(--x,50vw),var(--y,30vh),0);opacity:.22;
-    background:radial-gradient(circle,rgba(255,255,255,.10),rgba(255,255,255,.03) 42%,transparent 66%);
+  .lq-spec{position:fixed;left:0;top:0;width:640px;height:640px;margin:-320px 0 0 -320px;z-index:-1;
+    pointer-events:none;border-radius:50%;transform:translate3d(var(--x,50vw),var(--y,30vh),0);opacity:.20;
+    background:radial-gradient(circle,rgba(255,255,255,.14),rgba(255,255,255,.04) 40%,transparent 64%);
     transition:transform .35s cubic-bezier(.2,.7,.3,1)}
 
-  /* 玻璃基材：半透明 + 背景模糊 + 双层渐变描边 + 顶部高光 */
-  header{background:rgba(9,18,15,.52);backdrop-filter:blur(24px) saturate(175%);-webkit-backdrop-filter:blur(24px) saturate(175%);
-    border-bottom:1px solid rgba(255,255,255,.11);
-    box-shadow:0 1px 0 rgba(255,255,255,.06),0 12px 34px rgba(0,0,0,.32)}
+  /* 玻璃基材：亮面磨砂 + 镜面高光边（Apple 液态玻璃手感） */
+  header{position:sticky;top:0;z-index:60;padding:12px 0 6px;
+    background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .nav{height:58px;padding:0 8px 0 16px;gap:8px;border-radius:999px;
+    background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.07) 62%,rgba(255,255,255,.11));
+    border:1px solid rgba(255,255,255,.22);
+    backdrop-filter:blur(26px) saturate(195%) brightness(1.06);-webkit-backdrop-filter:blur(26px) saturate(195%) brightness(1.06);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.6),inset 0 -1px 0 rgba(255,255,255,.12),
+      0 12px 32px -10px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.16)}
   .card,.stat,.step,.q,.dl-item,.ver{
-    position:relative;border-radius:18px;
-    background:linear-gradient(150deg,rgba(255,255,255,.105),rgba(255,255,255,.028) 46%,rgba(255,255,255,.06)) padding-box,
-      linear-gradient(140deg,rgba(255,255,255,.58),rgba(255,255,255,.07) 34%,rgba(61,220,132,.30) 72%,rgba(255,255,255,.34)) border-box;
-    border:1px solid transparent;
-    backdrop-filter:blur(20px) saturate(168%);-webkit-backdrop-filter:blur(20px) saturate(168%);
-    box-shadow:0 18px 46px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.26),inset 0 -1px 0 rgba(255,255,255,.05);
+    position:relative;border-radius:26px;border:1px solid rgba(255,255,255,.20);
+    background:
+      radial-gradient(130% 110% at 16% -18%,rgba(255,255,255,.34),rgba(255,255,255,.10) 34%,rgba(255,255,255,.02) 58%,transparent 78%),
+      linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.045) 55%,rgba(255,255,255,.075));
+    backdrop-filter:blur(30px) saturate(200%) brightness(1.05);-webkit-backdrop-filter:blur(30px) saturate(200%) brightness(1.05);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.58),inset 0 -1.5px 0 rgba(255,255,255,.14),
+      inset 1.5px 0 0 rgba(255,255,255,.20),inset -1.5px 0 0 rgba(255,255,255,.12),
+      0 18px 42px -16px rgba(0,0,0,.62),0 0 26px rgba(255,255,255,.04);
+    transition:transform .28s cubic-bezier(.2,.7,.3,1),box-shadow .28s;
   }
-  .card:hover,.stat:hover,.step:hover,.ver:hover{transform:translateY(-3px);
-    box-shadow:0 26px 60px rgba(0,0,0,.44),inset 0 1px 0 rgba(255,255,255,.42),0 0 0 1px rgba(61,220,132,.16)}
-  .card:hover,.stat:hover,.step:hover{filter:brightness(1.06)}
-  .dl-main{position:relative;border-radius:22px;border:1px solid transparent;
-    background:linear-gradient(150deg,rgba(61,220,132,.16),rgba(255,255,255,.05) 52%,rgba(255,255,255,.08)) padding-box,
-      linear-gradient(140deg,rgba(150,255,196,.55),rgba(255,255,255,.10) 40%,rgba(61,220,132,.45) 76%,rgba(255,255,255,.30)) border-box;
-    backdrop-filter:blur(26px) saturate(180%);-webkit-backdrop-filter:blur(26px) saturate(180%);
-    box-shadow:0 26px 64px rgba(0,0,0,.44),0 0 60px rgba(61,220,132,.10),inset 0 1px 0 rgba(255,255,255,.34)}
-  .badge{background:rgba(61,220,132,.14);border:1px solid rgba(140,255,190,.38);
-    backdrop-filter:blur(12px) saturate(160%);-webkit-backdrop-filter:blur(12px) saturate(160%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.30),0 6px 18px rgba(0,0,0,.24)}
-  .ico{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.30)}
-  .btn-main{background:linear-gradient(180deg,#8ffbc0,#2ed07a 42%,#128f4d);
-    border:1px solid rgba(255,255,255,.42);color:#04170d;
-    box-shadow:0 12px 34px rgba(61,220,132,.34),inset 0 1px 0 rgba(255,255,255,.85),inset 0 -10px 22px rgba(4,80,44,.35);
-    text-shadow:0 1px 0 rgba(255,255,255,.28)}
-  .btn-main:hover{box-shadow:0 18px 44px rgba(61,220,132,.46),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -10px 22px rgba(4,80,44,.28)}
-  .btn-alt,.ghost{background:linear-gradient(160deg,rgba(9,20,15,.52),rgba(9,20,15,.26));
-    border:1px solid rgba(255,255,255,.20);color:var(--fg);backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 10px 26px rgba(0,0,0,.24)}
-  .btn-alt:hover,.ghost:hover{background:linear-gradient(160deg,rgba(61,220,132,.26),rgba(9,20,15,.30));border-color:rgba(140,255,190,.42);color:#b7ffd7}
-  .nav-links a{background:transparent;border:0;color:rgba(230,240,234,.78)}
-  .nav-links a:hover{background:rgba(255,255,255,.08);color:var(--fg)}
-  .sha-box input{background:rgba(3,10,7,.42);border:1px solid rgba(255,255,255,.16);
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.10);color:#bdf0d5}
-  .sha-box button{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.24);color:var(--fg);
-    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
-  .sha-box button:hover{background:rgba(61,220,132,.22);border-color:rgba(140,255,190,.45);color:var(--green)}
-  .dl-item a{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22);backdrop-filter:blur(10px)}
-  footer{background:linear-gradient(180deg,transparent,rgba(255,255,255,.03));border-top:1px solid rgba(255,255,255,.10)}
+  .card:hover,.stat:hover,.step:hover,.ver:hover{transform:translateY(-4px) scale(1.006);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.72),inset 0 -1.5px 0 rgba(255,255,255,.16),
+      0 28px 56px -18px rgba(0,0,0,.66),0 0 36px rgba(120,255,190,.10)}
+  .dl-main{position:relative;border-radius:30px;border:1px solid rgba(255,255,255,.26);
+    background:
+      radial-gradient(120% 100% at 14% -20%,rgba(255,255,255,.36),rgba(255,255,255,.09) 38%,transparent 76%),
+      linear-gradient(160deg,rgba(46,208,122,.22),rgba(255,255,255,.05) 55%,rgba(255,255,255,.09));
+    backdrop-filter:blur(34px) saturate(210%) brightness(1.07);-webkit-backdrop-filter:blur(34px) saturate(210%) brightness(1.07);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.62),inset 0 -1.5px 0 rgba(160,255,205,.18),
+      0 24px 60px -18px rgba(0,0,0,.62),0 0 60px rgba(61,220,132,.14)}
+  .badge{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(61,220,132,.14));
+    border:1px solid rgba(255,255,255,.30);
+    backdrop-filter:blur(18px) saturate(190%);-webkit-backdrop-filter:blur(18px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 20px -8px rgba(0,0,0,.4)}
+  .ico{border-radius:15px;background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.06));
+    border:1px solid rgba(255,255,255,.28);
+    backdrop-filter:blur(14px) saturate(190%);-webkit-backdrop-filter:blur(14px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px -6px rgba(0,0,0,.45)}
+  .btn{border-radius:999px}
+  .btn-main{background:linear-gradient(180deg,#8bfcc3,#2ed07a 46%,#0f7a43);
+    border:1px solid rgba(255,255,255,.55);color:#04200f;
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -9px 20px rgba(3,70,40,.38),
+      0 16px 36px -10px rgba(46,208,122,.55),0 0 0 .5px rgba(255,255,255,.2)}
+  .btn-main:hover{transform:translateY(-2px);
+    box-shadow:inset 0 1.5px 0 #fff,inset 0 -9px 20px rgba(3,70,40,.32),
+      0 22px 48px -10px rgba(46,208,122,.65)}
+  .btn-alt,.ghost{border-radius:999px;color:#f2fff8;
+    background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(10,22,17,.28));
+    border:1px solid rgba(255,255,255,.26);
+    backdrop-filter:blur(24px) saturate(195%);-webkit-backdrop-filter:blur(24px) saturate(195%);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.10),
+      0 10px 26px -10px rgba(0,0,0,.5)}
+  .btn-alt:hover,.ghost:hover{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(24,120,72,.24));
+    border-color:rgba(190,255,220,.5);color:#eafff2}
+  .nav-links a{background:transparent;border:0;border-radius:999px;color:rgba(238,251,245,.8)}
+  .nav-links a:hover{background:rgba(255,255,255,.12);color:#fff}
+  .sha-box input{border-radius:14px;background:rgba(4,12,9,.34);border:1px solid rgba(255,255,255,.18);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#c6f2dc}
+  .sha-box button{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.05));
+    border:1px solid rgba(255,255,255,.26);color:#f2fff8;backdrop-filter:blur(16px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+  .sha-box button:hover{background:rgba(61,220,132,.26);border-color:rgba(190,255,220,.5);color:#eafff2}
+  .dl-item{border-radius:20px}
+  .dl-item a{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04));
+    border-color:rgba(255,255,255,.26);backdrop-filter:blur(14px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+  .q{border-radius:22px}
+  .step{border-radius:24px}
+  footer{background:linear-gradient(180deg,transparent,rgba(255,255,255,.04));border-top:1px solid rgba(255,255,255,.10)}
 
   /* 抽屉与标签也玻璃化 */
-  .drawer{background:rgba(11,21,17,.55);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);
-    border-left:1px solid rgba(255,255,255,.16);box-shadow:-24px 0 60px rgba(0,0,0,.5),inset 1px 0 0 rgba(255,255,255,.14)}
-  .drawer-head{border-bottom:1px solid rgba(255,255,255,.10);background:linear-gradient(180deg,rgba(255,255,255,.07),transparent)}
-  .drawer-tab{background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(61,220,132,.55));
-    backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);
-    color:#04170d;border-radius:16px 0 0 16px;border:1px solid rgba(255,255,255,.45);border-right:0;
-    box-shadow:-6px 10px 34px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.8)}
-  .drawer-close{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);
-    backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
+  .drawer{border-radius:0;background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(10,20,16,.40));
+    backdrop-filter:blur(36px) saturate(200%) brightness(1.06);-webkit-backdrop-filter:blur(36px) saturate(200%) brightness(1.06);
+    border-left:1px solid rgba(255,255,255,.22);
+    box-shadow:-26px 0 64px rgba(0,0,0,.55),inset 1.5px 0 0 rgba(255,255,255,.35)}
+  .drawer-head{border-bottom:1px solid rgba(255,255,255,.12);
+    background:linear-gradient(180deg,rgba(255,255,255,.10),transparent)}
+  .drawer-tab{border-radius:18px 0 0 18px;border:1px solid rgba(255,255,255,.45);border-right:0;color:#08251a;
+    background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(190,255,220,.42) 55%,rgba(255,255,255,.34));
+    backdrop-filter:blur(22px) saturate(200%);-webkit-backdrop-filter:blur(22px) saturate(200%);
+    box-shadow:-6px 12px 34px rgba(0,0,0,.42),inset 0 1.5px 0 rgba(255,255,255,.9),
+      inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(255,255,255,.25)}
+  .drawer-close{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));
+    border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
 
   /* 不支持 backdrop-filter 时的退路 */
   @supports not (backdrop-filter: blur(1px)){
