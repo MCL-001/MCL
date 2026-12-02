@@ -125,6 +125,37 @@
   .foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
   .foot a{color:var(--green)}
 
+  /* 右侧版本抽屉 */
+  .drawer-tab{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:70;
+    background:linear-gradient(180deg,#46e58f,#1f9d57);color:#08150f;font-weight:800;font-size:13px;
+    border-radius:12px 0 0 12px;padding:16px 9px;cursor:pointer;writing-mode:vertical-rl;letter-spacing:2px;
+    box-shadow:0 8px 26px rgba(0,0,0,.4);border:0;font-family:inherit}
+  .drawer-tab:hover{filter:brightness(1.06)}
+  .drawer{position:fixed;top:0;right:0;height:100%;width:390px;max-width:92vw;z-index:80;
+    background:#0d1713;border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.5);
+    transform:translateX(102%);transition:transform .28s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column}
+  .drawer.open{transform:translateX(0)}
+  .drawer-head{display:flex;align-items:center;gap:10px;padding:18px 20px;border-bottom:1px solid var(--line)}
+  .drawer-head h3{margin:0;font-size:16px}
+  .drawer-head span{font-size:12px;color:var(--dim)}
+  .drawer-close{margin-left:auto;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--fg);
+    width:30px;height:30px;border-radius:9px;cursor:pointer;font-size:15px;line-height:1}
+  .drawer-close:hover{border-color:var(--green);color:var(--green)}
+  .ver-list{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+  .ver{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
+  .ver:hover{border-color:rgba(61,220,132,.45)}
+  .ver-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ver-name{font-size:14.5px;font-weight:700}
+  .tag{font-size:11px;padding:2px 7px;border-radius:6px;border:1px solid rgba(61,220,132,.4);color:var(--green)}
+  .tag.old{border-color:var(--line);color:var(--dim)}
+  .ver-meta{font-size:12px;color:var(--dim);margin:7px 0 10px;display:flex;gap:10px;flex-wrap:wrap}
+  .ver-actions{display:flex;gap:8px}
+  .ver-actions a{flex:1;text-align:center;font-size:12.5px;padding:8px 10px;border-radius:9px;
+    border:1px solid rgba(61,220,132,.35);color:var(--green);background:rgba(61,220,132,.08)}
+  .ver-actions a:hover{background:rgba(61,220,132,.2)}
+  .ver-actions a.plain{border-color:var(--line);color:var(--dim);background:none}
+  .drawer-foot{padding:12px 18px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
+  .drawer-foot a{color:var(--green)}
   @media (max-width:900px){
     h1{font-size:34px}
     .grid,.stats,.steps{grid-template-columns:repeat(2,1fr)}
@@ -314,6 +345,80 @@
 </footer>
 
 <script>
+<!-- 右侧版本抽屉 -->
+<button class="drawer-tab" id="drawerTab" aria-label="打开版本抽屉">版本</button>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h3>版本</h3>
+    <span>选择要下载的构建</span>
+    <button class="drawer-close" id="drawerClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="ver-list" id="verList">
+    <div class="ver">
+      <div class="ver-top">
+        <span class="ver-name">正式版 1.0.00.00</span>
+        <span class="tag">最新</span>
+      </div>
+      <div class="ver-meta"><span>构建 186</span><span>15.3 MB</span><span>2026-12-02</span></div>
+      <div class="ver-actions">
+        <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>
+        <a class="plain" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">源码 zip</a>
+      </div>
+    </div>
+    <div class="ver">
+      <div class="ver-top">
+        <span class="ver-name">全部历史版本</span>
+        <span class="tag old">Releases</span>
+      </div>
+      <div class="ver-meta"><span>含各构建的 exe 与说明</span></div>
+      <div class="ver-actions">
+        <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
+      </div>
+    </div>
+  </div>
+  <div class="drawer-foot">列表会读取仓库 Releases，新版本发布后自动出现在这里。</div>
+</aside>
+
+<script>
+  /* 抽屉开合 */
+  var drawer = document.getElementById('drawer');
+  var tab = document.getElementById('drawerTab');
+  function setDrawer(open) {
+    drawer.classList.toggle('open', open);
+    drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+    tab.style.opacity = open ? '0' : '1';
+    tab.style.pointerEvents = open ? 'none' : 'auto';
+  }
+  tab.addEventListener('click', function () { setDrawer(true); });
+  document.getElementById('drawerClose').addEventListener('click', function () { setDrawer(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setDrawer(false); });
+
+  /* 从 GitHub Releases 拉取版本列表（失败就保留静态内容） */
+  (function () {
+    fetch('https://api.github.com/repos/MCL-001/MCL/releases', { headers: { Accept: 'application/vnd.github+json' } })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function (list) {
+        if (!Array.isArray(list) || !list.length) return;
+        var host = document.getElementById('verList');
+        host.innerHTML = list.map(function (rel, i) {
+          var exe = (rel.assets || []).filter(function (a) { return /\.exe$/i.test(a.name); })[0];
+          var size = exe ? (exe.size / 1048576).toFixed(1) + ' MB' : '';
+          var date = (rel.published_at || rel.created_at || '').slice(0, 10);
+          var tagCls = i === 0 ? 'tag' : 'tag old';
+          var tagTxt = i === 0 ? '最新' : '历史';
+          return '<div class="ver">' +
+            '<div class="ver-top"><span class="ver-name">' + (rel.name || rel.tag_name) + '</span>' +
+            '<span class="' + tagCls + '">' + tagTxt + '</span></div>' +
+            '<div class="ver-meta"><span>' + (rel.tag_name || '') + '</span>' +
+            (size ? '<span>' + size + '</span>' : '') + (date ? '<span>' + date + '</span>' : '') + '</div>' +
+            '<div class="ver-actions">' +
+            (exe ? '<a href="' + exe.browser_download_url + '">下载 exe</a>' : '') +
+            '<a class="plain" href="' + rel.html_url + '">更新说明</a></div></div>';
+        }).join('');
+      })
+      .catch(function () { /* 保持静态列表 */ });
+  })();
+
   document.querySelectorAll('.q > button').forEach(function (b) {
     b.addEventListener('click', function () {
       b.parentElement.classList.toggle('open');
