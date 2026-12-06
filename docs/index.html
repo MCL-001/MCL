@@ -157,88 +157,130 @@
   .drawer-foot{padding:12px 18px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
   .drawer-foot a{color:var(--green)}
   /* ===== 液态玻璃主题 ===== */
-  body{background:#070e0b;position:relative;overflow-x:hidden}
-  .lq-bg{position:fixed;inset:-12vmax;z-index:-3;pointer-events:none;overflow:hidden}
-  .lq-bg .blob{position:absolute;border-radius:50%;filter:blur(72px);opacity:.7;mix-blend-mode:screen;
-    animation:floaty 26s ease-in-out infinite alternate}
-  .lq-bg .b1{width:62vmax;height:62vmax;left:-16vmax;top:-20vmax;
-    background:radial-gradient(circle at 40% 38%,#35e58f,#0a6b40 58%,transparent 72%)}
-  .lq-bg .b2{width:52vmax;height:52vmax;right:-14vmax;top:6vmax;
-    background:radial-gradient(circle at 55% 45%,#3ad9ff,#0a5c74 58%,transparent 74%);animation-duration:32s;animation-delay:-6s}
-  .lq-bg .b3{width:58vmax;height:58vmax;left:18vmax;bottom:-26vmax;
-    background:radial-gradient(circle at 50% 50%,#8a7bff,#2b1f7a 58%,transparent 74%);opacity:.5;animation-duration:38s;animation-delay:-14s}
-  .lq-bg .b4{width:40vmax;height:40vmax;right:6vmax;bottom:-12vmax;
-    background:radial-gradient(circle at 50% 50%,#b8ff6a,#3f7a18 60%,transparent 76%);opacity:.42;animation-duration:24s;animation-delay:-9s}
+  body{background:#050b09;position:relative;overflow-x:hidden;
+    background-image:
+      radial-gradient(110vmax 80vmax at 6% -12%, rgba(0,229,160,.22), transparent 62%),
+      radial-gradient(90vmax 70vmax at 98% 4%, rgba(0,150,255,.20), transparent 64%),
+      radial-gradient(90vmax 80vmax at 52% 112%, rgba(123,97,255,.24), transparent 66%)}
+  .lq-bg{position:fixed;inset:-14vmax;z-index:-3;pointer-events:none;overflow:hidden}
+  .lq-bg .blob{position:absolute;border-radius:50%;filter:blur(64px);opacity:.85;mix-blend-mode:screen;
+    animation:floaty 30s ease-in-out infinite alternate}
+  .lq-bg .b1{width:66vmax;height:66vmax;left:-18vmax;top:-22vmax;
+    background:radial-gradient(circle at 42% 38%,#19f0a6,#046b46 56%,transparent 70%)}
+  .lq-bg .b2{width:58vmax;height:58vmax;right:-16vmax;top:2vmax;
+    background:radial-gradient(circle at 55% 45%,#00c2ff,#075e8c 56%,transparent 72%);animation-duration:34s;animation-delay:-6s}
+  .lq-bg .b3{width:64vmax;height:64vmax;left:14vmax;bottom:-30vmax;
+    background:radial-gradient(circle at 50% 50%,#8f7bff,#2a1d84 56%,transparent 72%);opacity:.68;animation-duration:40s;animation-delay:-16s}
+  .lq-bg .b4{width:44vmax;height:44vmax;right:4vmax;bottom:-14vmax;
+    background:radial-gradient(circle at 50% 50%,#ff7ad9,#8c1f66 58%,transparent 74%);opacity:.42;animation-duration:26s;animation-delay:-9s}
   @keyframes floaty{
     0%{transform:translate3d(0,0,0) scale(1)}
     50%{transform:translate3d(4vmax,-3vmax,0) scale(1.12)}
     100%{transform:translate3d(-3vmax,4vmax,0) scale(.94)}
   }
   .lq-bg::after{content:"";position:absolute;inset:0;
-    background:radial-gradient(120vmax 90vmax at 50% 30%,rgba(7,14,11,.10),rgba(7,14,11,.62) 70%,rgba(7,14,11,.86))}
+    background:radial-gradient(120vmax 95vmax at 50% 18%,rgba(5,12,10,.32),rgba(5,12,10,.72) 64%,rgba(5,12,10,.9))}
   .lq-noise{position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:.045;mix-blend-mode:overlay;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
-  .lq-spec{position:fixed;left:0;top:0;width:520px;height:520px;margin:-260px 0 0 -260px;z-index:-1;
-    pointer-events:none;border-radius:50%;transform:translate3d(var(--x,50vw),var(--y,30vh),0);opacity:.55;
-    background:radial-gradient(circle,rgba(255,255,255,.10),rgba(255,255,255,.03) 42%,transparent 66%);
+  .lq-spec{position:fixed;left:0;top:0;width:640px;height:640px;margin:-320px 0 0 -320px;z-index:-1;
+    pointer-events:none;border-radius:50%;transform:translate3d(var(--x,50vw),var(--y,30vh),0);opacity:.20;
+    background:radial-gradient(circle,rgba(255,255,255,.14),rgba(255,255,255,.04) 40%,transparent 64%);
     transition:transform .35s cubic-bezier(.2,.7,.3,1)}
 
-  /* 玻璃基材：半透明 + 背景模糊 + 双层渐变描边 + 顶部高光 */
-  header{background:rgba(9,18,15,.52);backdrop-filter:blur(24px) saturate(175%);-webkit-backdrop-filter:blur(24px) saturate(175%);
-    border-bottom:1px solid rgba(255,255,255,.11);
-    box-shadow:0 1px 0 rgba(255,255,255,.06),0 12px 34px rgba(0,0,0,.32)}
-  .card,.stat,.step,.q,.dl-item,.ver{
-    position:relative;border-radius:18px;
-    background:linear-gradient(150deg,rgba(255,255,255,.105),rgba(255,255,255,.028) 46%,rgba(255,255,255,.06)) padding-box,
-      linear-gradient(140deg,rgba(255,255,255,.58),rgba(255,255,255,.07) 34%,rgba(61,220,132,.30) 72%,rgba(255,255,255,.34)) border-box;
-    border:1px solid transparent;
-    backdrop-filter:blur(20px) saturate(168%);-webkit-backdrop-filter:blur(20px) saturate(168%);
-    box-shadow:0 18px 46px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.26),inset 0 -1px 0 rgba(255,255,255,.05);
+  /* 玻璃基材：亮面磨砂 + 镜面高光边（Apple 液态玻璃手感） */
+  header{position:sticky;top:0;z-index:60;padding:12px 0 6px;
+    background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .nav{height:58px;padding:0 8px 0 16px;gap:8px;border-radius:999px;
+    background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.07) 62%,rgba(255,255,255,.11));
+    border:1px solid rgba(255,255,255,.22);
+    backdrop-filter:blur(26px) saturate(195%) brightness(1.06);-webkit-backdrop-filter:blur(26px) saturate(195%) brightness(1.06);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.6),inset 0 -1px 0 rgba(255,255,255,.12),
+      0 12px 32px -10px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.16)}
+  .card,.stat,.step,.q,.dl-item,.ver,.credit{
+    position:relative;border-radius:26px;border:1px solid rgba(255,255,255,.20);
+    background:
+      radial-gradient(130% 110% at 16% -18%,rgba(255,255,255,.34),rgba(255,255,255,.10) 34%,rgba(255,255,255,.02) 58%,transparent 78%),
+      linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.045) 55%,rgba(255,255,255,.075));
+    backdrop-filter:blur(30px) saturate(200%) brightness(1.05);-webkit-backdrop-filter:blur(30px) saturate(200%) brightness(1.05);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.58),inset 0 -1.5px 0 rgba(255,255,255,.14),
+      inset 1.5px 0 0 rgba(255,255,255,.20),inset -1.5px 0 0 rgba(255,255,255,.12),
+      0 18px 42px -16px rgba(0,0,0,.62),0 0 26px rgba(255,255,255,.04);
+    transition:transform .28s cubic-bezier(.2,.7,.3,1),box-shadow .28s;
   }
-  .card:hover,.stat:hover,.step:hover,.ver:hover{transform:translateY(-3px);
-    box-shadow:0 26px 60px rgba(0,0,0,.44),inset 0 1px 0 rgba(255,255,255,.42),0 0 0 1px rgba(61,220,132,.16)}
-  .card:hover,.stat:hover,.step:hover{filter:brightness(1.06)}
-  .dl-main{position:relative;border-radius:22px;border:1px solid transparent;
-    background:linear-gradient(150deg,rgba(61,220,132,.16),rgba(255,255,255,.05) 52%,rgba(255,255,255,.08)) padding-box,
-      linear-gradient(140deg,rgba(150,255,196,.55),rgba(255,255,255,.10) 40%,rgba(61,220,132,.45) 76%,rgba(255,255,255,.30)) border-box;
-    backdrop-filter:blur(26px) saturate(180%);-webkit-backdrop-filter:blur(26px) saturate(180%);
-    box-shadow:0 26px 64px rgba(0,0,0,.44),0 0 60px rgba(61,220,132,.10),inset 0 1px 0 rgba(255,255,255,.34)}
-  .badge{background:rgba(61,220,132,.14);border:1px solid rgba(140,255,190,.38);
-    backdrop-filter:blur(12px) saturate(160%);-webkit-backdrop-filter:blur(12px) saturate(160%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.30),0 6px 18px rgba(0,0,0,.24)}
-  .ico{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.30)}
-  .btn-main{background:linear-gradient(180deg,#8ffbc0,#2ed07a 42%,#128f4d);
-    border:1px solid rgba(255,255,255,.42);color:#04170d;
-    box-shadow:0 12px 34px rgba(61,220,132,.34),inset 0 1px 0 rgba(255,255,255,.85),inset 0 -10px 22px rgba(4,80,44,.35);
-    text-shadow:0 1px 0 rgba(255,255,255,.28)}
-  .btn-main:hover{box-shadow:0 18px 44px rgba(61,220,132,.46),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -10px 22px rgba(4,80,44,.28)}
-  .btn-alt,.ghost{background:linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,.02));
-    border:1px solid rgba(255,255,255,.20);backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 10px 26px rgba(0,0,0,.24)}
-  .btn-alt:hover,.ghost:hover{background:linear-gradient(150deg,rgba(61,220,132,.22),rgba(255,255,255,.05));color:var(--green)}
-  .nav-links a{background:transparent;border:0;color:rgba(230,240,234,.78)}
-  .nav-links a:hover{background:rgba(255,255,255,.08);color:var(--fg)}
-  .sha-box input{background:rgba(3,10,7,.42);border:1px solid rgba(255,255,255,.16);
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.10);color:#bdf0d5}
-  .sha-box button{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.24);color:var(--fg);
-    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
-  .sha-box button:hover{background:rgba(61,220,132,.22);border-color:rgba(140,255,190,.45);color:var(--green)}
-  .dl-item a{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22);backdrop-filter:blur(10px)}
-  footer{background:linear-gradient(180deg,transparent,rgba(255,255,255,.03));border-top:1px solid rgba(255,255,255,.10)}
+  .card:hover,.stat:hover,.step:hover,.ver:hover,.credit:hover{transform:translateY(-4px) scale(1.006);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.72),inset 0 -1.5px 0 rgba(255,255,255,.16),
+      0 28px 56px -18px rgba(0,0,0,.66),0 0 36px rgba(120,255,190,.10)}
+  .dl-main{position:relative;border-radius:30px;border:1px solid rgba(255,255,255,.26);
+    background:
+      radial-gradient(120% 100% at 14% -20%,rgba(255,255,255,.36),rgba(255,255,255,.09) 38%,transparent 76%),
+      linear-gradient(160deg,rgba(46,208,122,.22),rgba(255,255,255,.05) 55%,rgba(255,255,255,.09));
+    backdrop-filter:blur(34px) saturate(210%) brightness(1.07);-webkit-backdrop-filter:blur(34px) saturate(210%) brightness(1.07);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.62),inset 0 -1.5px 0 rgba(160,255,205,.18),
+      0 24px 60px -18px rgba(0,0,0,.62),0 0 60px rgba(61,220,132,.14)}
+  .badge{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(61,220,132,.14));
+    border:1px solid rgba(255,255,255,.30);
+    backdrop-filter:blur(18px) saturate(190%);-webkit-backdrop-filter:blur(18px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 20px -8px rgba(0,0,0,.4)}
+  .ico{border-radius:15px;background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.06));
+    border:1px solid rgba(255,255,255,.28);
+    backdrop-filter:blur(14px) saturate(190%);-webkit-backdrop-filter:blur(14px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px -6px rgba(0,0,0,.45)}
+  .btn{border-radius:999px}
+  .btn-main{background:linear-gradient(180deg,#8bfcc3,#2ed07a 46%,#0f7a43);
+    border:1px solid rgba(255,255,255,.55);color:#04200f;
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -9px 20px rgba(3,70,40,.38),
+      0 16px 36px -10px rgba(46,208,122,.55),0 0 0 .5px rgba(255,255,255,.2)}
+  .btn-main:hover{transform:translateY(-2px);
+    box-shadow:inset 0 1.5px 0 #fff,inset 0 -9px 20px rgba(3,70,40,.32),
+      0 22px 48px -10px rgba(46,208,122,.65)}
+  .btn-alt,.ghost{border-radius:999px;color:#f2fff8;
+    background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(10,22,17,.28));
+    border:1px solid rgba(255,255,255,.26);
+    backdrop-filter:blur(24px) saturate(195%);-webkit-backdrop-filter:blur(24px) saturate(195%);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.10),
+      0 10px 26px -10px rgba(0,0,0,.5)}
+  .btn-alt:hover,.ghost:hover{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(24,120,72,.24));
+    border-color:rgba(190,255,220,.5);color:#eafff2}
+  .nav-links a{background:transparent;border:0;border-radius:999px;color:rgba(238,251,245,.8)}
+  .nav-links a:hover{background:rgba(255,255,255,.12);color:#fff}
+  .sha-box input{border-radius:14px;background:rgba(4,12,9,.34);border:1px solid rgba(255,255,255,.18);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#c6f2dc}
+  .sha-box button{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.05));
+    border:1px solid rgba(255,255,255,.26);color:#f2fff8;backdrop-filter:blur(16px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+  .sha-box button:hover{background:rgba(61,220,132,.26);border-color:rgba(190,255,220,.5);color:#eafff2}
+  .dl-item{border-radius:20px}
+  .dl-item a{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04));
+    border-color:rgba(255,255,255,.26);backdrop-filter:blur(14px) saturate(190%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+  .q{border-radius:22px}
+  .step{border-radius:24px}
+  /* 制作者 */
+  .credits{display:flex;gap:14px;flex-wrap:wrap}
+  .credit{flex:1;min-width:220px;padding:18px 22px;display:flex;flex-direction:column;gap:5px}
+  .credit .role{font-size:12.5px;letter-spacing:.08em;color:var(--dim)}
+  .credit .name{font-size:19px;font-weight:800;letter-spacing:.02em;
+    background:linear-gradient(180deg,#ffffff,#bfe9d2);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .credit .name small{font-size:12px;font-weight:500;color:var(--dim);-webkit-text-fill-color:var(--dim)}
+  .credit-main{border-color:rgba(190,255,220,.34)}
+  footer{background:linear-gradient(180deg,transparent,rgba(255,255,255,.04));border-top:1px solid rgba(255,255,255,.10)}
 
   /* 抽屉与标签也玻璃化 */
-  .drawer{background:rgba(11,21,17,.55);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);
-    border-left:1px solid rgba(255,255,255,.16);box-shadow:-24px 0 60px rgba(0,0,0,.5),inset 1px 0 0 rgba(255,255,255,.14)}
-  .drawer-head{border-bottom:1px solid rgba(255,255,255,.10);background:linear-gradient(180deg,rgba(255,255,255,.07),transparent)}
-  .drawer-tab{background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(61,220,132,.55));
-    backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);
-    color:#04170d;border-radius:16px 0 0 16px;border:1px solid rgba(255,255,255,.45);border-right:0;
-    box-shadow:-6px 10px 34px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.8)}
-  .drawer-close{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);
-    backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
+  .drawer{border-radius:0;background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(10,20,16,.40));
+    backdrop-filter:blur(36px) saturate(200%) brightness(1.06);-webkit-backdrop-filter:blur(36px) saturate(200%) brightness(1.06);
+    border-left:1px solid rgba(255,255,255,.22);
+    box-shadow:-26px 0 64px rgba(0,0,0,.55),inset 1.5px 0 0 rgba(255,255,255,.35)}
+  .drawer-head{border-bottom:1px solid rgba(255,255,255,.12);
+    background:linear-gradient(180deg,rgba(255,255,255,.10),transparent)}
+  .drawer-tab{border-radius:18px 0 0 18px;border:1px solid rgba(255,255,255,.45);border-right:0;color:#08251a;
+    background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(190,255,220,.42) 55%,rgba(255,255,255,.34));
+    backdrop-filter:blur(22px) saturate(200%);-webkit-backdrop-filter:blur(22px) saturate(200%);
+    box-shadow:-6px 12px 34px rgba(0,0,0,.42),inset 0 1.5px 0 rgba(255,255,255,.9),
+      inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(255,255,255,.25)}
+  .drawer-close{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));
+    border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
 
   /* 不支持 backdrop-filter 时的退路 */
   @supports not (backdrop-filter: blur(1px)){
@@ -273,6 +315,7 @@
     <div class="nav-links">
       <a href="#features">功能</a>
       <a href="#download">下载</a>
+      <a href="#lan">联机</a>
       <a href="#start">使用</a>
       <a href="#faq">常见问题</a>
     </div>
@@ -283,19 +326,19 @@
 <main class="wrap">
 
   <div class="hero">
-    <span class="badge"><span class="dot"></span> 正式版 1.0.00.00 · 构建 186</span>
+    <span class="badge"><span class="dot"></span> 正式版 1.0.01.00-Beta_version1 · 构建 204</span>
     <h1>MCL，<em>轻</em>到能塞进任何一台电脑的<br>Minecraft 启动器</h1>
     <p class="lead">单文件 exe，不用装 Python、不用装 Java 环境检测工具。双击就能下版本、装 Forge / Fabric、找模组和光影，界面密度按 PCL2 的手感来做。</p>
     <div class="actions">
-      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">
-        ⬇ 下载 MCL.exe <span style="font-weight:400;opacity:.75">15.3 MB</span>
+      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version1/MCL.exe">
+        ⬇ 下载 MCL.exe <span style="font-weight:400;opacity:.75">22.7 MB</span>
       </a>
       <a class="btn btn-alt" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
     </div>
     <div class="meta-line">Windows 64 位 · 免安装 · 完全免费 · 开源仓库 <code>MCL-001/MCL</code></div>
 
     <div class="stats">
-      <div class="stat"><b>15.3 MB</b><span>单文件，无运行库依赖</span></div>
+      <div class="stat"><b>22.7 MB</b><span>单文件，内置联机内核</span></div>
       <div class="stat"><b>2 源</b><span>Modrinth + CurseForge</span></div>
       <div class="stat"><b>5+</b><span>Forge / Fabric / Quilt / NeoForge / OptiFine</span></div>
       <div class="stat"><b>0 元</b><span>免费发布，无广告无捆绑</span></div>
@@ -348,16 +391,16 @@
     </div>
     <div class="dl">
       <div class="dl-main">
-        <h3>MCL.exe · 构建 186</h3>
+        <h3>MCL.exe · 构建 204</h3>
         <p class="sub">Windows 64 位单文件，下载后双击运行，启动器数据放在 exe 同目录。</p>
         <div class="dl-list">
           <div class="dl-item">
-            <div><div class="t">主下载（GitHub Release）</div><div class="d">16,076,110 字节 · 最新构建</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载</a>
+            <div><div class="t">主下载（GitHub Release）</div><div class="d">23,767,295 字节 · 最新构建，含联机内核</div></div>
+            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version1/MCL.exe">下载</a>
           </div>
           <div class="dl-item">
             <div><div class="t">没有 Release 页也能下</div><div class="d">直达同一份文件，国内网络稍慢时可重试</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.00.00">打开页面</a>
+            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00-Beta_version1">打开页面</a>
           </div>
           <div class="dl-item">
             <div><div class="t">源码包（main 分支 zip）</div><div class="d">Python 3.9+，pip install Pillow 后 python mcl_entry.py</div></div>
@@ -367,7 +410,7 @@
         <div class="sha">
           SHA256 校验值（PowerShell：<code>Get-FileHash MCL.exe -Algorithm SHA256</code>）
           <div class="sha-box">
-            <input id="sha" readonly value="29771ebea20bb7eb07026214e36f8759c2a57d1b76d0d9315dfcfaac146ab3b0">
+            <input id="sha" readonly value="c4ec757f26b5d462978c92c8a70a1cd8e271bfbe115366e073507b4045464982">
             <button id="copy">复制</button>
           </div>
         </div>
@@ -382,6 +425,31 @@
         <p>· 下载后若被 SmartScreen 拦一下，选「更多信息 → 仍要运行」<br>
            · exe 放在哪个文件夹，游戏和配置就落在哪，建议单独建个目录<br>
            · 更新新版本时直接覆盖 exe，配置和存档不会丢</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="lan">
+    <div class="sec-head">
+      <h2>和朋友联机</h2>
+      <p>陶瓦联机已经打进启动器里了：点顶栏「联机」直接开房，不用另外下东西，也不用开浏览器。</p>
+    </div>
+    <div class="dl">
+      <div class="dl-main">
+        <h3>内置陶瓦联机 · Terracotta v0.4.2</h3>
+        <p class="sub">基于 EasyTier 的 P2P 直连，不用公网 IP、不用端口映射。启动器里自带联机大厅：建房、拿邀请码、加入、看房间里都有谁，全在同一个界面。</p>
+        <div class="steps" style="margin-top:16px">
+          <div class="step"><h4>房主开局域网</h4><p>进存档 → Esc →「对局域网开放」，端口启动器自己会扫到。</p></div>
+          <div class="step"><h4>房主建房</h4><p>顶栏点「联机」→「创建房间」，把邀请码发给朋友。</p></div>
+          <div class="step"><h4>房客加入</h4><p>填邀请码点「加入」，连上后「多人游戏」列表里直接出现房间。</p></div>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px">
+        <h3 style="margin:0">说明</h3>
+        <p>· 联机内核随启动器打包，不用单独安装，删启动器就一起没了<br>
+           · 连接质量看双方网络，P2P 打不通时会走中转<br>
+           · 朋友用 HMCL / PCL / FCL，输入同一个邀请码也能进来<br>
+           · 内核是官方原版二进制，AGPL-3.0，作者 Burning_TNT</p>
       </div>
     </div>
   </section>
@@ -411,7 +479,7 @@
       </div>
       <div class="q">
         <button>和 PCL2 有什么区别？<span class="sign">+</span></button>
-        <div class="a">MCL 是单文件 Python 打包的小工具，体积更小、启动更快，界面信息密度照着 PCL2 做，功能覆盖下载、加载器、内容搜索、整合包和启动；没有 PCL2 那么全的进阶功能（比如自定义安装脚本、联机模块）。</div>
+        <div class="a">MCL 是单文件 Python 打包的小工具，体积更小、启动更快，界面信息密度照着 PCL2 做，功能覆盖下载、加载器、内容搜索、整合包和启动；没有 PCL2 那么全的进阶功能（比如自定义安装脚本、自己装外部插件）；联机是内置的，不用另装。</div>
       </div>
       <div class="q">
         <button>会收集我的数据吗？<span class="sign">+</span></button>
@@ -428,12 +496,31 @@
     </div>
   </section>
 
+  <section id="credits">
+    <div class="sec-head">
+      <h2>制作者</h2>
+      <p>这个启动器和这个下载页，是这两个名字做的。</p>
+    </div>
+    <div class="credits">
+      <div class="credit credit-main">
+        <span class="role">主制作者</span>
+        <span class="name">MCL</span>
+        <span class="role">启动器本体 · 下载站搭建</span>
+      </div>
+      <div class="credit">
+        <span class="role">副制作者</span>
+        <span class="name">豆包</span>
+        <span class="role">界面调整 · 文档与发布协助</span>
+      </div>
+    </div>
+  </section>
+
 </main>
 
 <footer>
   <div class="wrap foot">
     <div>MCL · MineCraftLauncher · 免费发布 · 与 Mojang / Microsoft 无关联</div>
-    <div><a href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">源码</a> · <a href="https://github.com/MCL-001/MCL/issues" target="_blank" rel="noopener">反馈</a></div>
+    <div>制作者：MCL（主）· 豆包（副）　·　<a href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">源码</a> · <a href="https://github.com/MCL-001/MCL/issues" target="_blank" rel="noopener">反馈</a></div>
   </div>
 </footer>
 
@@ -448,12 +535,12 @@
   <div class="ver-list" id="verList">
     <div class="ver">
       <div class="ver-top">
-        <span class="ver-name">正式版 1.0.00.00</span>
+        <span class="ver-name">正式版 1.0.01.00-Beta_version1</span>
         <span class="tag">最新</span>
       </div>
-      <div class="ver-meta"><span>构建 186</span><span>15.3 MB</span><span>2026-12-02</span></div>
+      <div class="ver-meta"><span>构建 204</span><span>22.7 MB</span><span>2026-12-06</span></div>
       <div class="ver-actions">
-        <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>
+        <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version1/MCL.exe">下载 exe</a>
         <a class="plain" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">源码 zip</a>
       </div>
     </div>
