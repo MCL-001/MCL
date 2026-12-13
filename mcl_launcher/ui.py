@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "239"
+MCL_BUILD = "240"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2160,10 +2160,10 @@ class MCLApp:
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=8, pady=(8, 4))
         nav = tk.Frame(body, bg=PANEL, width=190)
+        pagebox = tk.Frame(body, bg=BG)
         nav.pack(side="left", fill="y")
         nav.pack_propagate(False)
-        pagebox = tk.Frame(body, bg=BG)
-        pagebox.pack(side="left", fill="both", expand=True)
+        pagebox.pack(side="right", fill="both", expand=True)
         self.nav, self.pagebox, self.pages, self.nav_btns = nav, pagebox, {}, {}
 
         def section(text):
