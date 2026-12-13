@@ -19,6 +19,7 @@ from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
 from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, moddeps, net, paths, skin
+from .download_center import DownloadCenter
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
 # 版本列表标题里的加载器短名（OptiFine 是模组，加载器页标注为「OptiFine（模组）」，列表里简写）
@@ -84,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "244"
+MCL_BUILD = "245"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2075,6 +2076,14 @@ class MCLApp:
         self.update_memory_label()
         self._heartbeat()  # 主循环心跳日志，用于定位卡死时刻
         self._fix_version_types()  # 以前下坏的版本类型（预览版写成 release）就地改正
+        # 下载中心：后台任务队列 + 右下角进度球 + 左下角完成通知
+        self.dlcenter = DownloadCenter(self)
+        self._current_page = "home"
+        self._dl_return_page = "home"
+        self._toast_queue = []
+        self._toast_busy = False
+        self._ball_photo = None
+        self._build_download_overlay()
 
     # ---------------- 样式
     def _style(self):
@@ -2157,6 +2166,196 @@ class MCLApp:
         tk.Label(bar, textvariable=self.status, font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
                  anchor="w").pack(side="left", padx=12)
 
+    # ---------------- 下载中心（进度球 / 完成通知 / 下载面板） ----------------
+    def _build_download_overlay(self):
+        """右下角圆形进度球 + 左下角完成通知容器（悬停在主界面之上，不抢焦点）。"""
+        # 右下进度球
+        self._ball = tk.Canvas(self.root, width=84, height=84, bg=BG,
+                               highlightthickness=0, cursor="hand2")
+        self._ball.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=18)
+        self._ball.bind("<Button-1>", lambda e: self.open_download_center())
+        # 左下完成通知（初始藏在屏幕外左侧）
+        self._toast = tk.Frame(self.root, bg=PANEL, highlightbackground=PANEL2,
+                               highlightthickness=1)
+        self._toast_lbl = tk.Label(self._toast, text="", bg=PANEL, fg=ACCENT,
+                                   font=(FONT, 10), padx=14, pady=9, anchor="w")
+        self._toast_lbl.pack(fill="x")
+        self._toast.place(relx=0, rely=1.0, anchor="sw", x=-340, y=18)
+        self._draw_ball(0.0, False)
+
+    def _build_dlcenter_page(self, f):
+        head = tk.Frame(f, bg=BG)
+        head.pack(fill="x", padx=14, pady=(12, 6))
+        tk.Button(head, text="← 返回", font=(FONT, 10), bg=PANEL2, fg=FG,
+                  activebackground="#2f3641", activeforeground=FG, relief="flat",
+                  padx=12, pady=5, command=self.back_from_download_center).pack(side="left")
+        tk.Label(head, text="下载管理", font=(FONT, 13, "bold"), fg=FG, bg=BG).pack(
+            side="left", padx=(14, 0))
+        body = tk.Frame(f, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=6)
+        self._dlc_canvas = tk.Canvas(body, bg=BG, highlightthickness=0)
+        sb = ttk.Scrollbar(body, orient="vertical", command=self._dlc_canvas.yview)
+        self._dlc_inner = tk.Frame(self._dlc_canvas, bg=BG)
+        self._dlc_canvas.configure(yscrollcommand=sb.set)
+        self._dlc_canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        win = self._dlc_canvas.create_window((0, 0), window=self._dlc_inner, anchor="nw")
+        self._dlc_inner.bind(
+            "<Configure>",
+            lambda e: self._dlc_canvas.configure(scrollregion=self._dlc_canvas.bbox("all")))
+        self._dlc_canvas.bind("<Configure>", lambda e: self._dlc_canvas.itemconfigure(win, width=e.width))
+        self._dlc_canvas.bind("<MouseWheel>",
+                              lambda e: self._dlc_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+
+    def _draw_ball(self, pct, active):
+        """PIL 画进度球：深色圆底，比底色浅一档的填充从底部涨到顶部。"""
+        try:
+            from PIL import Image, ImageDraw, ImageFont, ImageTk
+        except Exception:  # noqa: BLE001
+            return
+        S = 84
+        r = 38
+        cx = cy = S // 2
+        base = PANEL2
+        fill = "#3a424e"
+        img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=base, outline="#1a1e24", width=2)
+        if active:
+            prog = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+            pd = ImageDraw.Draw(prog)
+            h = int(round(2 * r * max(0.0, min(100.0, pct)) / 100.0))
+            if h > 0:
+                pd.rectangle((cx - r, cy + r - h, cx + r, cy + r), fill=fill)
+            mask = Image.new("L", (S, S), 0)
+            md = ImageDraw.Draw(mask)
+            md.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+            img.paste(prog, (0, 0), mask)
+        # 箭头 ↓
+        try:
+            arrow_font = ImageFont.truetype("msyh.ttc", 26)
+            small_font = ImageFont.truetype("msyh.ttc", 11)
+        except Exception:  # noqa: BLE001
+            arrow_font = ImageFont.load_default()
+            small_font = ImageFont.load_default()
+        d = ImageDraw.Draw(img)
+        arrow = "↓"
+        abbox = d.textbbox((0, 0), arrow, font=arrow_font)
+        aw, ah = abbox[2] - abbox[0], abbox[3] - abbox[1]
+        d.text((cx - aw / 2 - abbox[0], cy - ah / 2 - abbox[1] - (4 if active else 0)),
+               arrow, font=arrow_font, fill=FG)
+        if active:
+            txt = f"{pct:.0f}%"
+            tbox = d.textbbox((0, 0), txt, font=small_font)
+            tw = tbox[2] - tbox[0]
+            d.text((cx - tw / 2 - tbox[0], cy + r - 16), txt, font=small_font, fill=FG)
+        self._ball_photo = ImageTk.PhotoImage(img)
+        self._ball.delete("all")
+        self._ball.create_image(0, 0, anchor="nw", image=self._ball_photo)
+
+    def refresh_download_center(self):
+        """进度球与面板列表按任务现状刷新（主线程调用）。"""
+        active = self.dlcenter.active_tasks()
+        self._draw_ball(self.dlcenter.overall_pct(), bool(active))
+        self._render_dlc_list()
+
+    def _render_dlc_list(self):
+        if not hasattr(self, "_dlc_inner"):
+            return
+        for w in self._dlc_inner.winfo_children():
+            w.destroy()
+        tasks = self.dlcenter.tasks
+        if not tasks:
+            tk.Label(self._dlc_inner, text="暂无下载任务", bg=BG, fg=FG_DIM,
+                     font=(FONT, 10), pady=40).pack()
+            return
+        for t in tasks:
+            card = tk.Frame(self._dlc_inner, bg=PANEL, padx=12, pady=10)
+            card.pack(fill="x", pady=5)
+            top = tk.Frame(card, bg=PANEL)
+            top.pack(fill="x")
+            name = t.name if len(t.name) <= 48 else t.name[:47] + "…"
+            tk.Label(top, text=name, bg=PANEL, fg=FG, font=(FONT, 10, "bold"),
+                     anchor="w").pack(side="left", fill="x")
+            if t.is_active():
+                tk.Button(top, text="×", bg=PANEL, fg=ERR, relief="flat",
+                          activebackground=PANEL2, activeforeground=ERR,
+                          font=(FONT, 12, "bold"), padx=6,
+                          command=lambda x=t: self.dlcenter.cancel(x)).pack(side="right")
+            else:
+                tk.Button(top, text="清除", bg=PANEL, fg=FG_DIM, relief="flat",
+                          activebackground=PANEL2, activeforeground=FG,
+                          font=(FONT, 9), padx=6,
+                          command=lambda x=t: self.dlcenter.remove(x)).pack(side="right")
+            if t.state in ("downloading", "stopping"):
+                bar = ttk.Progressbar(card, maximum=100)
+                bar.pack(fill="x", pady=(8, 4))
+                bar["value"] = t.pct
+                if t.total:
+                    info = f"已下载 {human_size(t.done)} / 共 {human_size(t.total)} · {t.pct:.0f}%"
+                else:
+                    info = "下载中…"
+                tk.Label(card, text=info, bg=PANEL, fg=FG_DIM, font=(FONT, 9),
+                         anchor="w").pack(fill="x")
+            elif t.state == "done":
+                tk.Label(card, text="已完成", bg=PANEL, fg=ACCENT, font=(FONT, 9),
+                         anchor="w").pack(fill="x", pady=(6, 0))
+            elif t.state == "error":
+                tk.Label(card, text=f"失败：{t.err}", bg=PANEL, fg=ERR, font=(FONT, 9),
+                         anchor="w", wraplength=520).pack(fill="x", pady=(6, 0))
+            elif t.state == "canceled":
+                tk.Label(card, text="已取消", bg=PANEL, fg=FG_DIM, font=(FONT, 9),
+                         anchor="w").pack(fill="x", pady=(6, 0))
+
+    def open_download_center(self):
+        self._dl_return_page = self._current_page
+        self.show_page("dlcenter")
+
+    def back_from_download_center(self):
+        self.show_page(self._dl_return_page)
+
+    # ---------------- 完成通知（左下角滑入滑出，不挡操作） ----------------
+    def on_download_settled(self, t):
+        if t.state == "done":
+            self.set_status(f"已下载到: {t.dest}")
+            self._queue_toast(f"{t.name} 已下载完成")
+        elif t.state == "error":
+            self.set_status(f"下载 {t.name} 失败: {t.err}")
+            messagebox.showerror("下载失败", f"{t.name}\n{t.err}", parent=self._visible_parent())
+        elif t.state == "canceled":
+            self.set_status(f"已停止下载 {t.name}")
+
+    def _queue_toast(self, msg):
+        self._toast_queue.append(msg)
+        if not self._toast_busy:
+            self._run_toast()
+
+    def _run_toast(self):
+        if not self._toast_queue:
+            self._toast_busy = False
+            return
+        self._toast_busy = True
+        msg = self._toast_queue.pop(0)
+        self._toast_lbl.config(text=msg)
+        self._toast_slide(entering=True, on_done=lambda: self.root.after(1000, self._leave_toast))
+
+    def _leave_toast(self):
+        self._toast_slide(entering=False, on_done=self._run_toast)
+
+    def _toast_slide(self, entering, on_done, x=None):
+        if x is None:
+            x = -340 if entering else -340
+        target = 18 if entering else -340
+        step = 16 if entering else -16
+        if (entering and x >= target) or (not entering and x <= target):
+            self._toast.place_configure(x=target)
+            on_done()
+            return
+        x += step
+        self._toast.place_configure(x=x)
+        self.root.after(16, lambda: self._toast_slide(entering, on_done, x))
+
+
     # ---------------- 标签页
     def _build_tabs(self):
         body = tk.Frame(self.root, bg=BG)
@@ -2222,6 +2421,10 @@ class MCLApp:
         self.tab_lan = tk.Frame(pagebox, bg=BG)
         add_page("lan", self.tab_lan)
         self.lan_panel = lan.LanPanel(self, self.tab_lan)
+        # 下载中心页（不进左侧导航，点右下角进度球进入）
+        self.tab_dlcenter = tk.Frame(pagebox, bg=BG)
+        add_page("dlcenter", self.tab_dlcenter)
+        self._build_dlcenter_page(self.tab_dlcenter)
         self.show_page("home")
 
     # 这些顶级页面不显示左侧导航栏
@@ -2231,6 +2434,7 @@ class MCLApp:
         f = self.pages.get(key)
         if f:
             f.tkraise()
+        self._current_page = key
         if key in self.NO_SIDEBAR_PAGES:
             self.nav.pack_forget()
         else:
@@ -4668,7 +4872,8 @@ class MCLApp:
                           vinfo.get("size"))
 
     def _download_to(self, name, dest_dir, url, filename, sha1=None, size=None, note=""):
-        """统一出口：先弹 Windows「保存」对话框（目录/文件名已预填），玩家点「保存」才下载。"""
+        """统一出口：先弹 Windows「保存」对话框（目录/文件名已预填），玩家点「保存」才下载。
+        下载交给右下角下载中心，后台进行、不挡主界面，完成后左下角弹通知。"""
         if not url:
             messagebox.showerror("错误", f"{name} 没有可用的下载地址", parent=self._visible_parent())
             self._dl_release()
@@ -4680,36 +4885,18 @@ class MCLApp:
             self.set_status("已取消下载")
             self._dl_release()
             return
-        out = str(chosen)
-        target_dir = str(Path(chosen).parent)
+        out = Path(chosen)
+        target_dir = str(out.parent)
         # 选的就是启动器算好的那个文件且已存在 → 不必重下；选到别的位置则照常写入
-        skip_if_exists = str(Path(chosen).resolve()).lower() == str(default.resolve()).lower()
+        skip_if_exists = str(out.resolve()).lower() == str(default.resolve()).lower()
+        if skip_if_exists and out.exists():
+            self.set_status(f"文件已存在: {out}")
+            self._queue_toast(f"{name} 已存在，未重复下载")
+            self._dl_release()
+            return
         self.set_status(f"正在下载 {name} → {target_dir}")
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {target_dir}…",
-                            cancel_text="停止下载", keep_on_cancel=True)
-        state = {"skipped": False, "had_file": Path(out).exists()}
-
-        def work():
-            dest = Path(out)
-            if skip_if_exists and dest.exists():
-                state["skipped"] = True
-                return dest
-            return net.download(url, dest, sha1=sha1,
-                                progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)),
-                                cancel=pd.is_cancelled)
-
-        def done(p):
-            msg = (f"文件已存在，未重复下载:\n{p}" if state["skipped"] else f"已下载到:\n{p}")
-            self._download_done(pd, msg)  # 完成只弹提示，不自动打开文件夹
-
-        def failed(e):
-            if isinstance(e, net.DownloadCancelled):
-                self._download_cancelled(pd, name, out, state["had_file"])
-                return
-            self._download_err(pd, f"下载 {name} 失败", e)
-
-        q = run_async(work, on_done=done, on_error=failed)
-        poll_queue(self.root, q, done, failed)
+        self.dlcenter.start(name, url, out, sha1=sha1, size=size, note=target_dir)
+        self._dl_release()
 
     def _selected_hit(self, key):
         tree = self.trees.get(key)
