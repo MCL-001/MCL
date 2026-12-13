@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "250"
+MCL_BUILD = "251"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2158,28 +2158,37 @@ class MCLApp:
                             "· 离线 / 正版(微软) / LittleSkin 登录\n\n"
                             "免费发布，欢迎使用！", parent=self._visible_parent())
 
+    STATUS_H = 26          # 底部状态栏高度，通知条都往上让这么多
+    BALL_SIZE = 24         # 状态栏里的小进度球边长（放在状态栏内，不压页面内容）
+
     def _build_statusbar(self):
-        bar = tk.Frame(self.root, bg=PANEL2, height=26)
+        bar = tk.Frame(self.root, bg=PANEL2, height=self.STATUS_H)
         bar.pack(fill="x", side="bottom")
         bar.pack_propagate(False)
         self.status = tk.StringVar(value="就绪")
         tk.Label(bar, textvariable=self.status, font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
                  anchor="w").pack(side="left", padx=12)
+        # 小进度球（先不打包，有下载任务时才显示；位于状态栏内，不会挡住页面）
+        self._ball = tk.Canvas(bar, width=self.BALL_SIZE, height=self.BALL_SIZE,
+                               bg=PANEL2, highlightthickness=0, bd=0, cursor="hand2")
+        self._ball.bind("<Button-1>", lambda e: self.open_download_center())
+        # 状态栏右侧常驻入口：没有进度球时也能进下载管理
+        self.dl_btn = tk.Button(bar, text="下载管理", font=(FONT, 9), bg=PANEL2, fg=FG,
+                                activebackground="#2f3641", activeforeground=FG,
+                                relief="flat", padx=8, command=self.open_download_center)
+        self.dl_btn.pack(side="right", padx=(0, 8), pady=1)
 
     # ---------------- 下载中心（进度球 / 完成通知 / 下载面板） ----------------
     def _build_download_overlay(self):
-        """右下角圆形进度球 + 左下角完成通知容器（悬停在主界面之上，不抢焦点）。
-        进度球只在有下载任务时出现，全部结束后自动隐藏。"""
-        # 右下进度球（默认隐藏，refresh 时按任务状态 place / forget）
-        self._ball = tk.Canvas(self.root, width=56, height=56, bg=BG,
-                               highlightthickness=0, cursor="hand2")
-        self._ball.bind("<Button-1>", lambda e: self.open_download_center())
+        """左下角完成通知；小进度球建在状态栏里（见 _build_statusbar）。
+        球只在有下载任务时出现，全部结束后自动隐藏。"""
         # 左下完成通知（初始藏在屏幕外左侧）：PCL2 式绿色横条，白字
         self._toast = tk.Frame(self.root, bg="#21A621", highlightthickness=0)
         self._toast_lbl = tk.Label(self._toast, text="", bg="#21A621", fg="#ffffff",
                                    font=(FONT, 10), padx=16, pady=9, anchor="w")
         self._toast_lbl.pack(fill="x")
-        self._toast.place(relx=0, rely=1.0, anchor="sw", x=-340, y=16)
+        # 初始藏到窗口左边界外，y 抬到状态栏上方（负值），保证整条完整露出
+        self._toast.place(relx=0, rely=1.0, anchor="sw", x=-600, y=-(self.STATUS_H + 8))
 
     def _build_dlcenter_page(self, f):
         head = tk.Frame(f, bg=BG)
@@ -2206,27 +2215,23 @@ class MCLApp:
                               lambda e: self._dlc_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
 
     def _draw_ball(self, pct, active):
-        """PIL 画 PCL2 式下载球：浅蓝衬底 + 蓝色圆底，下载中浅蓝填充从底部涨到顶部，
-        白色「下载到列表」图标（↓ + 两条横线）叠在最上。"""
+        """PIL 画状态栏小进度球：蓝色圆底，下载中浅色填充从底部涨到顶部，
+        白色下载列表图标（✓/○ + 两条横线）叠在最上。"""
         try:
             from PIL import Image, ImageDraw, ImageTk
         except Exception:  # noqa: BLE001
             return
-        S = 56
-        r = 25
+        S = self.BALL_SIZE
+        r = 10
         cx = cy = S // 2
         blue = "#127AE1"
-        blue_light = "#3F97EC"
-        halo = (197, 217, 234, 210)
+        blue_light = "#8FC8F7"
         img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        # 浅蓝衬底（略偏右上，露出一圈弧）
-        d.ellipse((cx - r - 2 + 3, cy - r - 2 - 3, cx + r + 2 + 3, cy + r + 2 - 3),
-                  fill=halo)
         # 主球蓝底
         d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=blue)
         if active:
-            # 进度层：圆内底色为蓝，底部矩形为浅蓝，再整圆贴回主球（避免透明盖掉蓝底）
+            # 进度层：圆内底色为蓝，底部矩形为浅色，再整圆贴回主球（避免透明盖掉蓝底）
             prog = Image.new("RGBA", (S, S), blue)
             pd = ImageDraw.Draw(prog)
             h = int(round(2 * r * max(0.0, min(100.0, pct)) / 100.0))
@@ -2236,18 +2241,14 @@ class MCLApp:
             md = ImageDraw.Draw(mask)
             md.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
             img.paste(prog, (0, 0), mask)
-        # 白色任务列表图标：上行 ✓ + 长横线，下行 空心圆 + 短横线（PCL2 下载球图标）
+        # 白色任务列表图标（缩小版）
         d = ImageDraw.Draw(img)
         white = "#ffffff"
-        # 对勾 ✓
-        d.line([(cx - 8, cy - 4), (cx - 4, cy), (cx + 2, cy - 8)],
-               fill=white, width=3, joint="curve")
-        # 上行长横线
-        d.rectangle((cx + 4, cy - 7, cx + 14, cy - 4.5), fill=white)
-        # 下行空心圆 ○
-        d.ellipse((cx - 7, cy + 1, cx - 1, cy + 7), outline=white, width=2)
-        # 下行短横线
-        d.rectangle((cx + 5, cy + 3, cx + 13, cy + 5.5), fill=white)
+        d.line([(cx - 5, cy - 2), (cx - 2, cy + 1), (cx + 2, cy - 4)],
+               fill=white, width=2, joint="curve")
+        d.rectangle((cx + 3, cy - 3, cx + 8, cy - 1.5), fill=white)
+        d.ellipse((cx - 4, cy + 2, cx - 1, cy + 5), outline=white, width=1)
+        d.rectangle((cx + 3, cy + 3, cx + 8, cy + 4.5), fill=white)
         self._ball_photo = ImageTk.PhotoImage(img)
         self._ball.delete("all")
         self._ball.create_image(0, 0, anchor="nw", image=self._ball_photo)
@@ -2258,9 +2259,15 @@ class MCLApp:
         active = self.dlcenter.active_tasks()
         if active:
             self._draw_ball(self.dlcenter.overall_pct(), True)
-            self._ball.place(relx=1.0, rely=1.0, anchor="se", x=-16, y=16)
+            # 小进度球放回状态栏右侧（下载管理按钮左边）
+            if not self._ball.winfo_manager():
+                self._ball.pack(side="right", padx=(0, 6), pady=1)
         else:
-            self._ball.place_forget()
+            self._ball.pack_forget()
+        if hasattr(self, "dl_btn"):
+            n = len(active)
+            self.dl_btn.config(text=f"下载管理 ({n})" if n else "下载管理",
+                               fg=ACCENT if n else FG)
         self._render_dlc_list()
 
     def _render_dlc_list(self):
@@ -2340,23 +2347,33 @@ class MCLApp:
             return
         self._toast_busy = True
         msg = self._toast_queue.pop(0)
-        self._toast_lbl.config(text=msg)
+        # 长名字换行，别让通知条冲出窗口右边
+        self._toast_lbl.config(text=msg, wraplength=max(320, self.root.winfo_width() - 90))
         self._toast_slide(entering=True, on_done=lambda: self.root.after(1000, self._leave_toast))
 
     def _leave_toast(self):
         self._toast_slide(entering=False, on_done=self._run_toast)
 
     def _toast_slide(self, entering, on_done, x=None):
+        """通知条横向滑动：y 固定在状态栏上方，只改 x，保证整条完整露出窗口内。"""
+        up = -(self.STATUS_H + 8)
+        self._toast.update_idletasks()
+        width = max(220, self._toast.winfo_width())
+        hidden = -(width + 24)          # 完全藏到窗口左边界外
         if x is None:
-            x = -340 if entering else -340
-        target = 18 if entering else -340
-        step = 16 if entering else -16
+            x = hidden if entering else 18
+            self._toast.place_configure(x=x, y=up)
+            tk.Misc.tkraise(self._toast)
+        target = 18 if entering else hidden
         if (entering and x >= target) or (not entering and x <= target):
-            self._toast.place_configure(x=target)
+            self._toast.place_configure(x=target, y=up)
             on_done()
             return
-        x += step
-        self._toast.place_configure(x=x)
+        # 缓动：越接近终点步子越小，收尾不突兀
+        remain = abs(target - x)
+        step = max(5, min(28, remain // 2 + 5))
+        x += step if entering else -step
+        self._toast.place_configure(x=x, y=up)
         self.root.after(16, lambda: self._toast_slide(entering, on_done, x))
 
 
