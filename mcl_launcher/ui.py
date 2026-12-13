@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "233"
+MCL_BUILD = "234"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2929,12 +2929,13 @@ class MCLApp:
         self.filters[(key, "name")] = e_name
         body = tk.Frame(parent, bg=BG)
         body.pack(fill="both", expand=True, padx=10, pady=6)
-        cols = ("版本号", "类型", "发布时间", "Java", "状态")
+        cols = ("版本号", "类型", "发布时间", "Java", "状态", "简介")
         tree = ttk.Treeview(body, columns=cols, show="headings", height=12)
         for c in cols:
             tree.heading(c, text=c)
             tree.column(c, width=200 if c == "版本号" else 100, anchor="w")
         tree.column("发布时间", width=120)
+        tree.column("简介", width=300)
         sb = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=sb.set)
         tree.pack(side="left", fill="both", expand=True)
@@ -3685,7 +3686,9 @@ class MCLApp:
             if vtype == "愚人节" and key != "april":
                 continue
             state = "已下载" if install.version_jar_path(vid).exists() else "未下载"
-            tree.insert("", "end", values=(vid, VTYPE_CN.get(t, t), v.get("releaseTime", "")[:10], f"约JDK{install.guess_java(vid)}", state))
+            blurb = mf.APRIL_BLURB.get(vid, "") if key == "april" else ""
+            tree.insert("", "end", values=(vid, VTYPE_CN.get(t, t), v.get("releaseTime", "")[:10],
+                                           f"约JDK{install.guess_java(vid)}", state, blurb))
             shown += 1
             if shown >= 400:
                 break

@@ -21,9 +21,22 @@ MANIFEST_MAX_AGE = 3600  # 缓存 1 小时
 APRIL_FOOLS = {
     "15w14a", "1.RV-Pre1", "3D Shareware v1.34", "20w14infinite",
     "22w13oneblockatatime", "23w13a_or_b", "24w14potato",
-    "2.0", "Minecraft 4D", "25w14craftmine",
+    "2.0", "Minecraft 4D", "25w14craftmine", "26w14a",
 }
-_APRIL_HINT = re.compile(r"(potato|shareware|craftmine|oneblock|or_b|infinite|4D|RV-Pre)", re.I)
+_APRIL_HINT = re.compile(r"(potato|shareware|craftmine|oneblock|or_b|infinite|RV-Pre)", re.I)
+
+# 愚人节版本一句话简介（按截图内的官方说明填）
+APRIL_BLURB = {
+    "26w14a": "为什么需要物品栏？让方块们跟着你走吧！",
+    "25w14craftmine": "你可以合成任何东西——包括合成你的世界！",
+    "24w14potato": "愚人马铃薯一直都被大家忽视和低估，于是我们超级加强了它！",
+    "23w13a_or_b": "研究表明：玩家喜欢作出选择——越多越好！",
+    "22w13oneblockatatime": "一次一个方块更新！迎接全新的挖掘、合成与骑乘玩法吧！",
+    "20w14infinite": "我们加入了 20 亿个新的维度，让无限的想象变成现实！",
+    "3D Shareware v1.34": "我们从地下家的废墟里找到了这个开发于 1994 年的杰作！",
+    "1.RV-Pre1": "是时候将现代科技带入 Minecraft 了！",
+    "15w14a": "作为一款全年龄向的游戏，我们需要和平，需要爱与拥抱。",
+}
 
 
 def _fresh_enough(force: bool) -> bool:
