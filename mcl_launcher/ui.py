@@ -18,7 +18,7 @@ from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simple
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
-from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, moddeps, net, paths
+from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, moddeps, net, paths, skin
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
 # 版本列表标题里的加载器短名（OptiFine 是模组，加载器页标注为「OptiFine（模组）」，列表里简写）
@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "241"
+MCL_BUILD = "242"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -689,9 +689,10 @@ class SplashScreen:
         left.pack_propagate(False)
         head = tk.Frame(left, bg=PANEL)
         head.pack(anchor="w", pady=(6, 14))
-        cv = tk.Canvas(head, width=130, height=96, bg=PANEL, highlightthickness=0)
-        cv.pack(side="left")
-        self._draw_grass_block(cv, 56, 40, 32, 19)
+        self._head_canvas = tk.Canvas(head, width=96, height=96, bg=PANEL, highlightthickness=0)
+        self._head_canvas.pack(side="left")
+        self._head_photo = None
+        self._refresh_head()
         acc_col = tk.Frame(head, bg=PANEL)
         acc_col.pack(side="left", padx=(12, 0))
         tk.Label(acc_col, textvariable=self.acc_var, font=(FONT, 13, "bold"),
@@ -749,36 +750,35 @@ class SplashScreen:
                             "免费发布，欢迎使用！", parent=self.top)
 
     @staticmethod
-    def _draw_grass_block(cv, cx, cy, r, rh):
-        # 顶面(草皮)
-        cv.create_polygon(cx, cy - 2 * rh, cx + r, cy - rh, cx, cy, cx - r, cy - rh,
-                          fill="#58b04e", outline="#2c6e2f", width=2)
-        # 左面(泥土)
-        cv.create_polygon(cx - r, cy - rh, cx, cy, cx, cy + 2 * rh, cx - r, cy + rh,
-                          fill="#7d4f2a", outline="#513116", width=2)
-        # 右面(泥土)
-        cv.create_polygon(cx, cy, cx + r, cy - rh, cx + r, cy + rh, cx, cy + 2 * rh,
-                          fill="#95622f", outline="#513116", width=2)
-        # 草皮垂边(两侧面上沿)
-        cv.create_polygon(cx - r, cy - rh, cx, cy, cx, cy - rh + 14, cx - r, cy - rh + 14,
-                          fill="#3d8f38", outline="")
-        cv.create_polygon(cx, cy, cx + r, cy - rh, cx + r, cy - rh + 14, cx, cy - rh + 14,
-                          fill="#4aa042", outline="")
-        # 顶面草纹点
-        for dx, dy in [(-34, -20), (22, -18), (-8, -14), (40, -6), (-40, -2), (12, -4), (-20, -26), (32, -26)]:
-            cv.create_rectangle(cx + dx - 3, cy + dy - 3, cx + dx + 3, cy + dy + 3, fill="#3d8f38", outline="")
-        cv.create_rectangle(cx - 26, cy - 18, cx - 20, cy - 12, fill="#6fc75f", outline="")
-        cv.create_rectangle(cx + 14, cy - 8, cx + 20, cy - 2, fill="#6fc75f", outline="")
-        # 侧面泥土纹理点
-        dirt = [(-52, 8, "#5c3a1c"), (44, 2, "#5c3a1c"), (-30, 14, "#a5763f"), (26, 22, "#a5763f"),
-                (-14, 30, "#5c3a1c"), (-48, 28, "#a5763f"), (8, 38, "#5c3a1c"), (36, 40, "#a5763f"),
-                (-20, 46, "#a5763f"), (-42, 48, "#5c3a1c"), (16, 54, "#a5763f"), (-34, 60, "#5c3a1c")]
-        for dx, dy, color in dirt:
-            cv.create_rectangle(cx + dx - 3, cy + dy - 3, cx + dx + 3, cy + dy + 3, fill=color, outline="")
-        # 分界线
-        cv.create_line(cx, cy, cx, cy + 2 * rh, fill="#513116", width=2)
-        cv.create_line(cx - r, cy - rh, cx, cy, fill="#513116", width=2)
-        cv.create_line(cx, cy, cx + r, cy - rh, fill="#513116", width=2)
+    # ---------------- 玩家皮肤头像
+    def _refresh_head(self):
+        """按当前账号后台加载皮肤头，完成后回主线程绘制到头像画布。"""
+        acc = self.cfg.get("account", {})
+
+        def work():
+            try:
+                im = skin.load_head(acc)
+            except Exception as e:  # noqa: BLE001
+                log.warning("皮肤头像加载失败: %s", e)
+                return
+            try:
+                self.top.after(0, lambda: self._paint_head(im))
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _paint_head(self, im):
+        try:
+            if not self._head_canvas.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        from PIL import Image, ImageTk
+        big = im.resize((72, 72), Image.NEAREST)
+        self._head_canvas.delete("all")
+        self._head_photo = ImageTk.PhotoImage(big)
+        self._head_canvas.create_image(12, 12, image=self._head_photo, anchor="nw")
 
     # ---------------- 行为
     def _acc_text(self):
@@ -890,6 +890,7 @@ class SplashScreen:
             self.app.update_account_bar()
         except Exception:  # noqa: BLE001
             pass
+        self._refresh_head()
         try:
             self.app.set_status(f"已登录：{acc.get('name', '')}")
         except Exception:  # noqa: BLE001
@@ -963,6 +964,7 @@ class SplashScreen:
         self.cfg.save()
         self.acc_var.set(self._acc_text())
         self.app.update_account_bar()
+        self._refresh_head()
 
     def _open_login(self):
         key = self._mode_key()
@@ -973,6 +975,7 @@ class SplashScreen:
         self.name_var.set(acc.get("name", "Steve"))
         self.acc_var.set(self._acc_text())
         self._refresh_mode_state()
+        self._refresh_head()
 
     def _dedupe_versions(self, names):
         """同一「MC版本 + 加载器 + 加载器版本」只算一个版本。
