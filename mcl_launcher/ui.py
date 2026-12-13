@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "234"
+MCL_BUILD = "235"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -1217,30 +1217,86 @@ class SplashScreen:
         except Exception:  # noqa: BLE001
             return None
 
+    # 超过 10 天没启动过的版本归入「不常用」
+    _STALE_SECONDS = 10 * 86400
+
+    def _pick_version_type(self, vid):
+        vj = None
+        p = paths.versions_dir() / vid / f"{vid}.json"
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                vj = json.load(f)
+        except Exception:
+            vj = None
+        if vj and vj.get("inheritsFrom"):
+            try:
+                vj = install.resolve_inherited(vj)
+            except Exception:
+                pass
+        return content.effective_type(vj, vid)
+
     def _render_version_rows(self):
         for w in self._pick_inner.winfo_children():
             w.destroy()
         dl = self._downloaded_versions()
-        favs = []
-        rest = []
+        favs, regular, stale, april = [], [], [], []
+        now = time.time()
         for vid in dl:
             vs = load_version_settings(vid)
-            (favs if vs.get("favorite") else rest).append(vid)
-        groups = [("收藏夹", favs), ("已安装版本", rest)]
+            if vs.get("favorite"):
+                favs.append(vid)
+                continue
+            if self._pick_version_type(vid) == "april":
+                april.append(vid)
+                continue
+            lp = vs.get("lastPlay")
+            if isinstance(lp, (int, float)) and now - float(lp) > self._STALE_SECONDS:
+                stale.append(vid)
+            else:
+                regular.append(vid)
         any_ = False
-        for label, items in groups:
+        for label, items, open_default in (
+            ("收藏夹", favs, True),
+            ("常规版本", regular, True),
+            ("不常用版本（超过 10 天没打开）", stale, False),
+            ("愚人节版本", april, False),
+        ):
             if not items:
                 continue
             any_ = True
-            tk.Label(self._pick_inner, text=label + f" ({len(items)})", font=(FONT, 10, "bold"),
-                     fg=ACCENT, bg=PANEL).pack(anchor="w", padx=4, pady=(10, 2))
-            for vid in items:
-                self._render_pick_row(vid)
+            self._render_group(label, items, open_default)
         if not any_:
             tk.Label(self._pick_inner, text="还没有下载任何版本。\n可在「下载」页下载版本后，再回来选择。",
                      font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=4, pady=18)
 
-    def _render_pick_row(self, vid):
+    def _render_group(self, title, items, default_open):
+        head = tk.Frame(self._pick_inner, bg=PANEL, cursor="hand2")
+        head.pack(fill="x", padx=4, pady=(10, 2))
+        arrow = tk.Label(head, text="▼" if default_open else "▶", font=(FONT, 10, "bold"),
+                         fg=ACCENT, bg=PANEL)
+        arrow.pack(side="left", padx=(2, 6))
+        lab = tk.Label(head, text=title + f" ({len(items)})", font=(FONT, 10, "bold"),
+                       fg=ACCENT, bg=PANEL)
+        lab.pack(side="left")
+        body = tk.Frame(self._pick_inner, bg=PANEL)
+        if default_open:
+            body.pack(fill="x", padx=2)
+
+        def toggle(_e=None):
+            if body.winfo_manager():
+                body.pack_forget()
+                arrow.configure(text="▶")
+            else:
+                body.pack(fill="x", padx=2)
+                arrow.configure(text="▼")
+
+        for w in (head, arrow, lab):
+            w.bind("<Button-1>", toggle)
+        for vid in items:
+            self._render_pick_row(vid, parent=body)
+
+    def _render_pick_row(self, vid, parent=None):
+        parent = parent or self._pick_inner
         vj = None
         p = paths.versions_dir() / vid / f"{vid}.json"
         try:
@@ -1280,7 +1336,7 @@ class SplashScreen:
             label = SHORT_LOADER_LABELS.get(lkey) or self._loader_labels.get(lkey, lkey.capitalize())
             title = f"{mc2}-{label}_{lver}" if lver else f"{mc2}-{label}"
 
-        row = tk.Frame(self._pick_inner, bg=PANEL2 if self._pick_selected.get() == vid else PANEL)
+        row = tk.Frame(parent, bg=PANEL2 if self._pick_selected.get() == vid else PANEL)
         row.pack(fill="x", padx=2, pady=2)
         # 加载器版本用加载器图标；整合包版本名不规范时按继承链里的加载器给图标；
         # 原版才按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
@@ -5324,6 +5380,7 @@ class MCLApp:
             messagebox.showerror("错误", f"清单中找不到版本 {vid}", parent=self._visible_parent())
             return
         vs = load_version_settings(vid)
+        set_version_setting(vid, "lastPlay", round(time.time(), 3))
         iso = vs.get("isolation")
         if game_dir is None:
             # 整合包注册成的版本：游戏目录固定为整合包实例目录
@@ -5955,6 +6012,24 @@ def load_version_settings(vid: str) -> dict:
     except Exception:  # noqa: BLE001
         return {}
     return d.get(vid, {}) if isinstance(d, dict) else {}
+
+
+def set_version_setting(vid: str, key: str, value) -> None:
+    """往某版本的独立设置里写一个键（收藏、lastPlay 等）。"""
+    p = paths.mcl_dir() / "cache" / "version_settings.json"
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    vs = d.get(vid, {})
+    vs[key] = value
+    d[vid] = vs
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
 
 
 # ================================================================ 版本设置窗口（HMCL 风格：概览 / 设置 / Mod管理）
