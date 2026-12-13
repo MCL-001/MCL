@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "242"
+MCL_BUILD = "243"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -749,7 +749,6 @@ class SplashScreen:
                             "· 离线 / 正版(微软) / LittleSkin 登录\n\n"
                             "免费发布，欢迎使用！", parent=self.top)
 
-    @staticmethod
     # ---------------- 玩家皮肤头像
     def _refresh_head(self):
         """按当前账号后台加载皮肤头，完成后回主线程绘制到头像画布。"""
