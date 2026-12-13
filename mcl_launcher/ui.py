@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "249"
+MCL_BUILD = "250"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -4489,6 +4489,8 @@ class MCLApp:
             tk.Label(body, text="没有查到版本文件", font=(FONT, 9), fg=FG_DIM,
                      bg=PANEL, anchor="w").pack(fill="x", padx=pad)
         show = versions if (key, str(hit.get("project_id") or "")) in self.expand_all else versions[:40]
+        gamever = self._filter_values(key)("gamever")
+        _dest_cache = {}
         for v in show:
             row = tk.Frame(body, bg=PANEL)
             row.pack(fill="x", padx=pad, pady=1)
@@ -4504,8 +4506,21 @@ class MCLApp:
             ld = " / ".join(content.LOADER_LABELS.get(l, l) for l in (v.get("loaders") or []))
             if ld:
                 tk.Label(row, text=ld, font=(FONT, 8), fg=FG_DIM, bg=PANEL).pack(side="left", padx=(0, 8))
-            ttk.Button(row, text="下载", width=6,
-                       command=lambda vv=v: self._download_expand_version(key, hit, vv)).pack(side="right")
+            # 落点目录里已经有同名文件：这一版不给下，按钮置灰并说明原因
+            lk_key = tuple(v.get("loaders") or [])
+            if lk_key not in _dest_cache:
+                try:
+                    _dest_cache[lk_key] = self._content_dest_dir(key, gamever, v.get("loaders") or None)
+                except Exception:  # noqa: BLE001
+                    _dest_cache[lk_key] = ""
+            dup = self._dup_target(_dest_cache[lk_key], v.get("filename", ""))
+            if dup is not None:
+                ttk.Button(row, text="下载", width=6, state="disabled").pack(side="right")
+                tk.Label(row, text="已有重名的文件无法下载", font=(FONT, 8), fg=FG_DIM,
+                         bg=PANEL).pack(side="right", padx=(0, 8))
+            else:
+                ttk.Button(row, text="下载", width=6,
+                           command=lambda vv=v: self._download_expand_version(key, hit, vv)).pack(side="right")
             tk.Label(row, text=v.get("date", ""), font=(FONT, 8), fg=FG_DIM,
                      bg=PANEL).pack(side="right", padx=(0, 8))
         if len(versions) > len(show):
@@ -4775,6 +4790,32 @@ class MCLApp:
             vname = gv
         return content.install_dir_for(key, version=vname, isolate=True)
 
+    @staticmethod
+    def _dup_target(dest_dir, filename):
+        """查重：目标目录里已有同名文件就返回它的路径，否则 None。
+        版本行命中后显示「已有重名的文件无法下载」并把下载按钮变灰禁用；
+        Windows 文件名不分大小写，这里统一按小写比对。"""
+        if not dest_dir:
+            return None
+        try:
+            fn = net.sanitize_filename(filename or "").strip()
+        except Exception:  # noqa: BLE001
+            fn = str(filename or "").strip()
+        if not fn:
+            return None
+        try:
+            d = Path(dest_dir)
+            if not d.is_dir():
+                return None
+            low = fn.lower()
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.is_file() and e.name.lower() == low:
+                        return Path(e.path)
+        except OSError:
+            return None
+        return None
+
     def _ask_save_path(self, dest_dir, filename):
         """Windows 原生「保存」对话框：初始目录=启动器算好的目录、初始文件名=要下的文件。
         点「保存」→ 返回目标路径（开始下载）；点「取消」→ 返回 None（不下载）。"""
@@ -4893,9 +4934,14 @@ class MCLApp:
         target_dir = str(out.parent)
         # 选的就是启动器算好的那个文件且已存在 → 不必重下；选到别的位置则照常写入
         skip_if_exists = str(out.resolve()).lower() == str(default.resolve()).lower()
-        if skip_if_exists and out.exists():
-            self.set_status(f"文件已存在: {out}")
-            self._queue_toast(f"Mod 下载：{name} 已存在，未重复下载")
+        if out.exists() and (skip_if_exists or out.stat().st_size > 0):
+            # 同名文件一律不覆盖：明确告诉玩家无法下载，避免冲掉已有模组
+            self.set_status(f"已有重名的文件无法下载: {out}")
+            messagebox.showwarning(
+                "已有重名的文件无法下载",
+                f"{name}\n\n目标目录里已经有同名文件：\n{out}\n\n"
+                "要重新下载，请先把那个文件删掉或改名。",
+                parent=self._visible_parent())
             self._dl_release()
             return
         self.set_status(f"正在下载 {name} → {target_dir}")
@@ -8240,7 +8286,7 @@ class ContentDetail:
             gv = sorted(set(gvs), key=gv_sort_key, reverse=True)[0] if gvs else "其他"
         self._render_dep_block(box, lk, gv)
         for v in files:
-            self._render_file_row(box, v)
+            self._render_file_row(box, v, gv=gv, lk=lk)
 
     def _render_dep_block(self, parent, lk, gv):
         """PCL2 那样的一小块「前置资源」：图标 + 名字 + 查看；没有前置就整块不画。"""
@@ -8276,7 +8322,7 @@ class ContentDetail:
                           {"project_id": pid, "title": title or "前置资源", "source": self.source})
         except Exception:  # noqa: BLE001
             pass
-    def _render_file_row(self, parent, v):
+    def _render_file_row(self, parent, v, gv=None, lk=None):
             row = tk.Frame(parent, bg=PANEL2, highlightbackground=BG, highlightthickness=1)
             row.pack(fill="x", pady=1)
             bd = badge_widget(row, v.get("channel"), PANEL2)
@@ -8293,9 +8339,22 @@ class ContentDetail:
                 extra.append(human_size(v.get("size")))
             tk.Label(text, text="  ·  ".join([x for x in extra if x]), font=(FONT, 8), fg=FG_DIM,
                      bg=PANEL2, anchor="w").pack(fill="x")
-            ttk.Button(row, text="下载", width=6,
-                       command=lambda vv=v: self._dl(vv)).pack(side="right", padx=8)
-            self._bind_row_click(row, lambda vv=v: self._dl(vv))
+            # 落点目录已有同名文件：按钮置灰、标明原因，点了也不会下
+            dup = None
+            if gv:
+                try:
+                    dest_dir = self.app._content_dest_dir(self.key, gv, [lk] if lk else None)
+                    dup = self.app._dup_target(dest_dir, v.get("filename", ""))
+                except Exception:  # noqa: BLE001
+                    dup = None
+            if dup is not None:
+                ttk.Button(row, text="下载", width=6, state="disabled").pack(side="right", padx=8)
+                tk.Label(row, text="已有重名的文件无法下载", font=(FONT, 8), fg=FG_DIM,
+                         bg=PANEL2).pack(side="right", padx=(0, 8))
+            else:
+                ttk.Button(row, text="下载", width=6,
+                           command=lambda vv=v: self._dl(vv)).pack(side="right", padx=8)
+                self._bind_row_click(row, lambda vv=v: self._dl(vv))
     def _toggle_group(self, g):
             if g in self._expanded:
                 self._expanded.discard(g)
