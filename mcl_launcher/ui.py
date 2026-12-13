@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "246"
+MCL_BUILD = "247"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2174,13 +2174,12 @@ class MCLApp:
         self._ball = tk.Canvas(self.root, width=56, height=56, bg=BG,
                                highlightthickness=0, cursor="hand2")
         self._ball.bind("<Button-1>", lambda e: self.open_download_center())
-        # 左下完成通知（初始藏在屏幕外左侧）
-        self._toast = tk.Frame(self.root, bg=PANEL, highlightbackground=PANEL2,
-                               highlightthickness=1)
-        self._toast_lbl = tk.Label(self._toast, text="", bg=PANEL, fg=ACCENT,
-                                   font=(FONT, 10), padx=14, pady=9, anchor="w")
+        # 左下完成通知（初始藏在屏幕外左侧）：PCL2 式绿色横条，白字
+        self._toast = tk.Frame(self.root, bg="#21A621", highlightthickness=0)
+        self._toast_lbl = tk.Label(self._toast, text="", bg="#21A621", fg="#ffffff",
+                                   font=(FONT, 10), padx=16, pady=9, anchor="w")
         self._toast_lbl.pack(fill="x")
-        self._toast.place(relx=0, rely=1.0, anchor="sw", x=-340, y=18)
+        self._toast.place(relx=0, rely=1.0, anchor="sw", x=-340, y=16)
 
     def _build_dlcenter_page(self, f):
         head = tk.Frame(f, bg=BG)
@@ -2207,47 +2206,48 @@ class MCLApp:
                               lambda e: self._dlc_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
 
     def _draw_ball(self, pct, active):
-        """PIL 画进度球：深色圆底，比底色浅一档的填充从底部涨到顶部。"""
+        """PIL 画 PCL2 式下载球：浅蓝衬底 + 蓝色圆底，下载中浅蓝填充从底部涨到顶部，
+        白色「下载到列表」图标（↓ + 两条横线）叠在最上。"""
         try:
-            from PIL import Image, ImageDraw, ImageFont, ImageTk
+            from PIL import Image, ImageDraw, ImageTk
         except Exception:  # noqa: BLE001
             return
         S = 56
         r = 25
         cx = cy = S // 2
-        base = PANEL2
-        fill = "#3a424e"
+        blue = "#127AE1"
+        blue_light = "#3F97EC"
+        halo = (197, 217, 234, 210)
         img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=base, outline="#1a1e24", width=1)
+        # 浅蓝衬底（略偏右上，露出一圈弧）
+        d.ellipse((cx - r - 2 + 3, cy - r - 2 - 3, cx + r + 2 + 3, cy + r + 2 - 3),
+                  fill=halo)
+        # 主球蓝底
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=blue)
         if active:
-            prog = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+            # 进度层：圆内底色为蓝，底部矩形为浅蓝，再整圆贴回主球（避免透明盖掉蓝底）
+            prog = Image.new("RGBA", (S, S), blue)
             pd = ImageDraw.Draw(prog)
             h = int(round(2 * r * max(0.0, min(100.0, pct)) / 100.0))
             if h > 0:
-                pd.rectangle((cx - r, cy + r - h, cx + r, cy + r), fill=fill)
+                pd.rectangle((cx - r, cy + r - h, cx + r, cy + r), fill=blue_light)
             mask = Image.new("L", (S, S), 0)
             md = ImageDraw.Draw(mask)
             md.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
             img.paste(prog, (0, 0), mask)
-        # 箭头 ↓
-        try:
-            arrow_font = ImageFont.truetype("msyh.ttc", 18)
-            small_font = ImageFont.truetype("msyh.ttc", 9)
-        except Exception:  # noqa: BLE001
-            arrow_font = ImageFont.load_default()
-            small_font = ImageFont.load_default()
+        # 白色任务列表图标：上行 ✓ + 长横线，下行 空心圆 + 短横线（PCL2 下载球图标）
         d = ImageDraw.Draw(img)
-        arrow = "↓"
-        abbox = d.textbbox((0, 0), arrow, font=arrow_font)
-        aw, ah = abbox[2] - abbox[0], abbox[3] - abbox[1]
-        d.text((cx - aw / 2 - abbox[0], cy - ah / 2 - abbox[1] - (3 if active else 0)),
-               arrow, font=arrow_font, fill=FG)
-        if active:
-            txt = f"{pct:.0f}%"
-            tbox = d.textbbox((0, 0), txt, font=small_font)
-            tw = tbox[2] - tbox[0]
-            d.text((cx - tw / 2 - tbox[0], cy + r - 12), txt, font=small_font, fill=FG)
+        white = "#ffffff"
+        # 对勾 ✓
+        d.line([(cx - 8, cy - 4), (cx - 4, cy), (cx + 2, cy - 8)],
+               fill=white, width=3, joint="curve")
+        # 上行长横线
+        d.rectangle((cx + 4, cy - 7, cx + 14, cy - 4.5), fill=white)
+        # 下行空心圆 ○
+        d.ellipse((cx - 7, cy + 1, cx - 1, cy + 7), outline=white, width=2)
+        # 下行短横线
+        d.rectangle((cx + 5, cy + 3, cx + 13, cy + 5.5), fill=white)
         self._ball_photo = ImageTk.PhotoImage(img)
         self._ball.delete("all")
         self._ball.create_image(0, 0, anchor="nw", image=self._ball_photo)
@@ -2322,7 +2322,7 @@ class MCLApp:
     def on_download_settled(self, t):
         if t.state == "done":
             self.set_status(f"已下载到: {t.dest}")
-            self._queue_toast(f"{t.name} 已下载完成")
+            self._queue_toast(f"Mod 下载：{t.name} 成功！")
         elif t.state == "error":
             self.set_status(f"下载 {t.name} 失败: {t.err}")
             messagebox.showerror("下载失败", f"{t.name}\n{t.err}", parent=self._visible_parent())
@@ -4895,7 +4895,7 @@ class MCLApp:
         skip_if_exists = str(out.resolve()).lower() == str(default.resolve()).lower()
         if skip_if_exists and out.exists():
             self.set_status(f"文件已存在: {out}")
-            self._queue_toast(f"{name} 已存在，未重复下载")
+            self._queue_toast(f"Mod 下载：{name} 已存在，未重复下载")
             self._dl_release()
             return
         self.set_status(f"正在下载 {name} → {target_dir}")
