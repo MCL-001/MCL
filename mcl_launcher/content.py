@@ -1326,6 +1326,28 @@ KNOWN_ZH = {
     "create steam n rails": "机械动力：蒸汽与铁轨",
     "create crafts additions": "机械动力：工艺与附加",
     "create additions": "机械动力：附加",
+    "create aeronautics": "机械动力：航空",
+    "create big cannons": "机械动力：大炮",
+    "create deco": "机械动力：装饰",
+    "create design n decor": "机械动力：设计与装饰",
+    "create copycats": "机械动力：仿制",
+    "create connected": "机械动力：连通",
+    "create diesel generators": "机械动力：柴油发电机",
+    "create jetpack": "机械动力：喷气背包",
+    "create enchantment industry": "机械动力：附魔工业",
+    "create central kitchen": "机械动力：中央厨房",
+    "create structures": "机械动力：结构",
+    "create garnished": "机械动力：精致食物",
+    "create mechanical extruder": "机械动力：机械挤出机",
+    "create ultimate factory": "机械动力：终极工厂",
+    "create ore excavation": "机械动力：矿物采掘",
+    "create confectionery": "机械动力：糖果工坊",
+    "create dreams desires": "机械动力：梦想与欲望",
+    "create patterns n things": "机械动力：图样与物件",
+    "create bits n bobs": "机械动力：零碎零件",
+    "create teleporters": "机械动力：传送器",
+    "create power loader": "机械动力：动力装载机",
+    "create sifting": "机械动力：筛分",
     "applied energistics 2": "应用能源 2",
     "refined storage": "精致存储",
     "mekanism": "通用机械",
@@ -1449,6 +1471,11 @@ def _zh_save():
         pass
 
 
+# 只表示「本体移植版」的后缀，不再加冒号说明（Create Fabric 还是机械动力本体）
+_ZH_BODY_SUFFIX = {"fabric", "forge", "neoforge", "quilt", "liteloader", "legacy",
+                   "reforged", "port", "unofficial", "edition", "fixed", "mod"}
+
+
 def _zh_known(title: str):
     n = _zh_norm(title)
     if not n:
@@ -1456,10 +1483,27 @@ def _zh_known(title: str):
     hit = KNOWN_ZH.get(n)
     if hit:
         return hit
+    # 前缀命中：本体名 + 附属名，例如 Create Aeronautics / Create Big Cannons。
+    # 以前这里直接返回本体中文名，一堆附属模组全显示成「机械动力」分不出谁是谁，
+    # 现在保留附属名，拼成「机械动力：航空」这种写法。
+    best = None
     for k, v in KNOWN_ZH.items():
-        if len(k) >= 5 and n.startswith(k):
-            return v
-    return None
+        if len(k) >= 5 and n.startswith(k + " "):
+            if best is None or len(k) > len(best[0]):
+                best = (k, v)
+    if not best:
+        return None
+    base = best[1]
+    rest = n[len(best[0]):].strip()
+    if not rest or rest in _ZH_BODY_SUFFIX:
+        return base
+    sub = KNOWN_ZH.get(rest)
+    if not sub:
+        with _ZH_LOCK:
+            sub = _ZH_CACHE.get(rest)
+    if not sub:
+        sub = rest.title()  # 没有现成译名就留英文附属名，至少能和本体区分开
+    return f"{base}：{sub}"
 
 
 def _my_translate(text: str, timeout: float = 10) -> str:

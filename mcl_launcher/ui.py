@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "243"
+MCL_BUILD = "244"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2723,10 +2723,28 @@ class MCLApp:
                                              progress=lambda m: pd.set_text(m))
                 cmd = None
         elif sel == "neoforge":
-            url = f"https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/{ver}/neoforge-{ver}-installer.jar"
+            # BMCLAPI 主站曾对 maven 直链返回 403，官方源在国内又常超时，
+            # 这里按「可用镜像 → BMCLAPI → 官方」依次试，谁先成功用谁
+            rel = f"net/neoforged/neoforge/{ver}/neoforge-{ver}-installer.jar"
+            neoforge_urls = [
+                f"https://mirror.zju.edu.cn/bmclapi/{rel}",
+                f"https://bmclapi2.bangbang93.com/maven/{rel}",
+                f"https://maven.neoforged.net/releases/{rel}",
+            ]
             jar = cache / f"neoforge-{ver}-installer.jar"
             pd.set_text("正在下载 NeoForge 安装器（国内镜像）…")
-            net.download(url, jar)
+            last_err = None
+            for i, u in enumerate(neoforge_urls):
+                try:
+                    net.download(u, jar)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last_err = e
+                    log.warning("NeoForge 安装器下载失败（源 %d）%s: %s", i + 1, u, e)
+                    if i < len(neoforge_urls) - 1:
+                        pd.set_text(f"镜像 {i + 1} 不可用，换下一个源…")
+            else:
+                raise RuntimeError(f"NeoForge 安装器下载失败：{last_err}")
             pd.set_text("正在安装…")
             cmd = [java_exe, "-jar", str(jar), "--installClient", root_dir]
         elif sel == "optifine":

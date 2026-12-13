@@ -1,3 +1,12 @@
+构建 244 更新说明
+================
+
+1. 修 NeoForge 安装器下载 403
+   · BMCLAPI 主站对 NeoForge 安装器直链返回 403，改为依次尝试浙大镜像 / BMCLAPI / 官方源，谁先成功用谁
+2. 机械动力系列不再全叫「机械动力」
+   · Create Aeronautics、Create Big Cannons、Create Deco 这类附属模组，中文名保留附属部分
+   · 显示成「机械动力：航空」「机械动力：大炮」「机械动力：装饰」，Create Fabric 这类本体移植版仍叫「机械动力」
+   · 常见 Create 附属补了正式中文名，没收录的保留英文附属名（如「机械动力：Something Unknown」）
 构建 243 更新说明
 ================
 
