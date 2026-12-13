@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "236"
+MCL_BUILD = "237"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -3361,6 +3361,45 @@ class MCLApp:
         tk.Label(lf4, text="不填也可以：CurseForge 搜索/下载默认走 PCL 2 同款的国内镜像（mod.mcimirror.top），免密钥全文搜索。\n"
                            "如镜像不稳定，可在 https://console.curseforge.com 免费申请密钥填入，自动切换回官方 API。",
                  font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w", pady=(2, 0))
+
+        # 版权声明（默认收起，点标题展开）
+        lf_copy = tk.Frame(frm, bg=BG)
+        lf_copy.pack(fill="x", pady=(0, 12))
+        copy_head = tk.Frame(lf_copy, bg=PANEL, cursor="hand2")
+        copy_head.pack(fill="x")
+        copy_arrow = tk.Label(copy_head, text="▶", font=(FONT, 10, "bold"), fg=ACCENT, bg=PANEL)
+        copy_arrow.pack(side="left", padx=(8, 6), pady=8)
+        copy_title = tk.Label(copy_head, text="版权声明", font=(FONT, 10, "bold"), fg=ACCENT, bg=PANEL)
+        copy_title.pack(side="left")
+        copy_body = tk.Frame(lf_copy, bg=BG)
+        copy_open = {"v": False}
+
+        def toggle_copy(_e=None):
+            if copy_open["v"]:
+                copy_body.pack_forget()
+                copy_arrow.configure(text="▶")
+                copy_open["v"] = False
+            else:
+                copy_body.pack(fill="x", padx=8, pady=(6, 4))
+                copy_arrow.configure(text="▼")
+                copy_open["v"] = True
+
+        for w in (copy_head, copy_arrow, copy_title):
+            w.bind("<Button-1>", toggle_copy)
+
+        copy_lines = [
+            f"MCL 启动器 {MCL_VERSION}（构建 {MCL_BUILD}）",
+            "本程序为非官方第三方启动器，与 Mojang Studios / Microsoft 无隶属关系；"
+            "Minecraft 及其相关素材的版权归 Mojang Studios 与 Microsoft 所有。",
+            "本程序免费发布，禁止任何形式的商用、转售或捆绑销售。",
+            "程序使用 Python 3.9、Tkinter、PyInstaller、Pillow 等开源组件；"
+            "模组资源来自 Modrinth / CurseForge，版权归原作者所有。",
+            "源码仓库：https://github.com/MCL-001/MCL",
+        ]
+        for i, line in enumerate(copy_lines):
+            tk.Label(copy_body, text=line, font=(FONT, 9),
+                     fg=FG if i == 0 else FG_DIM, bg=BG, justify="left",
+                     wraplength=640, anchor="w").pack(anchor="w", pady=2)
 
     def _open_curse_key_page(self):
         import webbrowser
