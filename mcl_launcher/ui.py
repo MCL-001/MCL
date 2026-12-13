@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "240"
+MCL_BUILD = "241"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -3385,7 +3385,8 @@ class MCLApp:
             f"MCL 启动器 {MCL_VERSION}（构建 {MCL_BUILD}）",
             "本程序为非官方第三方启动器，与 Mojang Studios / Microsoft 无隶属关系；"
             "Minecraft 及其相关素材的版权归 Mojang Studios 与 Microsoft 所有。",
-            "本程序依 MIT 许可证免费发布（许可证全文见下方），可自由使用、修改与分发。",
+            "本程序以 CC BY-NC 4.0（署名-非商业性使用）许可发布：可自由分享、改编，禁止商用；"
+            "使用时请署名 MCL 并注明是否修改。",
             "程序使用 Python 3.9、Tkinter、PyInstaller、Pillow 等开源组件；"
             "模组资源来自 Modrinth / CurseForge，版权归原作者所有。",
             "源码仓库：https://github.com/MCL-001/MCL",
@@ -3395,24 +3396,16 @@ class MCLApp:
                      fg=FG if i == 0 else FG_DIM, bg=BG, justify="left",
                      wraplength=640, anchor="w").pack(anchor="w", pady=2)
 
-        tk.Label(copy_body, text="MIT License · Copyright (c) 2026 MCL",
+        tk.Label(copy_body, text="CC BY-NC 4.0 · Copyright (c) 2026 MCL",
                  font=(FONT, 9, "bold"), fg=FG, bg=BG, anchor="w").pack(anchor="w", pady=(8, 2))
-        mit_paras = [
-            "Permission is hereby granted, free of charge, to any person obtaining a copy of this "
-            "software and associated documentation files (the \"Software\"), to deal in the Software "
-            "without restriction, including without limitation the rights to use, copy, modify, merge, "
-            "publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons "
-            "to whom the Software is furnished to do so, subject to the following conditions:",
-            "The above copyright notice and this permission notice shall be included in all copies or "
-            "substantial portions of the Software.",
-            "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, "
-            "INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR "
-            "PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE "
-            "FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR "
-            "OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER "
-            "DEALINGS IN THE SOFTWARE.",
+        cc_lines = [
+            "允许：分享（复制、再分发）；改编（混改、转换、二次创作）。",
+            "条件：署名 — 注明作者 MCL、给出许可链接、标注是否修改；"
+            "非商业性使用 — 不得用于商业目的；不得附加额外限制。",
+            "本材料按“现状”提供，不作担保；许可未必覆盖你所需的全部权利。",
+            "许可全文：https://creativecommons.org/licenses/by-nc/4.0/legalcode.en",
         ]
-        for para in mit_paras:
+        for para in cc_lines:
             tk.Label(copy_body, text=para, font=(FONT, 8), fg=FG_DIM, bg=BG,
                      justify="left", wraplength=640, anchor="w").pack(anchor="w", pady=2)
 
