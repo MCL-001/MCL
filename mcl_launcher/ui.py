@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "251"
+MCL_BUILD = "252"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -4531,7 +4531,12 @@ class MCLApp:
                 except Exception:  # noqa: BLE001
                     _dest_cache[lk_key] = ""
             dup = self._dup_target(_dest_cache[lk_key], v.get("filename", ""))
-            if dup is not None:
+            if not _dest_cache[lk_key] and key == "mod":
+                # 这个游戏版本下没有加载器，.jar 装进去也跑不起来，按钮置灰并说明
+                ttk.Button(row, text="下载", width=6, state="disabled").pack(side="right")
+                tk.Label(row, text="需先装模组加载器", font=(FONT, 8), fg=FG_DIM,
+                         bg=PANEL).pack(side="right", padx=(0, 8))
+            elif dup is not None:
                 ttk.Button(row, text="下载", width=6, state="disabled").pack(side="right")
                 tk.Label(row, text="已有重名的文件无法下载", font=(FONT, 8), fg=FG_DIM,
                          bg=PANEL).pack(side="right", padx=(0, 8))
@@ -4563,7 +4568,7 @@ class MCLApp:
         name = (hit.get("title_zh") or hit.get("title") or "内容").strip()
         vn = ver.get("version_number") or ""
         self._download_to(f"{name} {vn}".strip(), dest_dir, ver.get("url", ""),
-                          ver.get("filename", "download.jar"), ver.get("sha1"))
+                          ver.get("filename", "download.jar"), ver.get("sha1"), gamever=gamever)
 
     def _download_dep(self, key, dep):
         """展开体里点前置的「下载」：按当前筛选拉该前置的匹配版本。"""
@@ -4792,20 +4797,117 @@ class MCLApp:
         parsed = content.parse_loader_vid(cur) if cur else None
         return parsed[0] if parsed else cur
 
+    # 能跑 .jar 模组的加载器
+    _LOADER_KEYS = ("fabric", "forge", "neoforge", "quilt", "optifine", "liteloader", "neofabric")
+
+    @staticmethod
+    def _instance_gamever(d):
+        """从版本 json 里推游戏版本号：inheritsFrom 优先（可能写成 1.20.1-Forge_47.4.28），
+        其次 json 的 id。推不出返回空串。"""
+        try:
+            data = json.loads((d / f"{d.name}.json").read_text(encoding="utf-8", errors="ignore"))
+        except Exception:  # noqa: BLE001
+            return ""
+        for k in ("inheritsFrom", "id"):
+            v = str(data.get(k) or "").strip()
+            if not v:
+                continue
+            p = content.parse_loader_vid(v) or content.parse_loader_vid(v.replace(" ", "_"))
+            if p and p[0]:
+                return p[0]
+            m = re.match(r"^(\d+\.\d+(?:\.\d+)?)", v)
+            if m:
+                return m.group(1)
+        return ""
+
+    def _version_is_loader(self, d):
+        """这个 versions 目录是不是带模组加载器的实例。
+        名字规范（1.21.8-Forge_58.0.0）直接认；整合包那种自定义名字再看版本 json：
+        inheritsFrom 指向加载器版本、或者 libraries 里有 forge / fabric / neoforge。"""
+        p = content.parse_loader_vid(d.name) or content.parse_loader_vid(d.name.replace(" ", "_"))
+        if p and p[1] in self._LOADER_KEYS:
+            return True
+        try:
+            data = json.loads((d / f"{d.name}.json").read_text(encoding="utf-8", errors="ignore"))
+        except Exception:  # noqa: BLE001
+            return False
+        inh = str(data.get("inheritsFrom") or "").strip()
+        if inh:
+            q = content.parse_loader_vid(inh) or content.parse_loader_vid(inh.replace(" ", "_"))
+            if q and q[1] in self._LOADER_KEYS:
+                return True
+        blob = json.dumps(data, ensure_ascii=False).lower()
+        for mark in ("net.minecraftforge", "fabric-loader", "net.fabricmc",
+                     "net.neoforged", '"optifine"', "liteloader"):
+            if mark in blob:
+                return True
+        return False
+
+    def _has_loader_version(self, gamever, loader_key=None):
+        """这个游戏版本下有没有能跑模组的实例（可指定加载器）。
+        模组是 .jar，只有加载器会读；原版版本即使有 mods 文件夹也不生效。"""
+        base = paths.versions_dir()
+        if not base.is_dir():
+            return False
+        try:
+            dirs = [d for d in base.iterdir() if d.is_dir()]
+        except OSError:
+            return False
+        for d in dirs:
+            p = content.parse_loader_vid(d.name) or content.parse_loader_vid(d.name.replace(" ", "_"))
+            if p:
+                if p[0] != gamever or p[1] not in self._LOADER_KEYS:
+                    continue
+                if loader_key and p[1] != loader_key:
+                    continue
+                return True
+            # 名字不规范的整合包实例：靠 json 里的加载器库 + 推出来的游戏版本判断
+            if loader_key:
+                continue
+            if self._version_is_loader(d) and self._instance_gamever(d) == gamever:
+                return True
+        return False
+
     def _content_dest_dir(self, key, gamever, loaders=None):
         """下载落点：模组进「当前游戏版本+加载器」目录，资源包/数据包/光影进当前游戏版本目录；
-        筛选是「全部」时按启动页当前版本走，绝不随手丢到共享 .minecraft 里。"""
+        筛选是「全部」时按启动页当前版本走，绝不随手丢到共享 .minecraft 里。
+
+        模组返回 None 表示这个游戏版本下没有加载器实例：调用方要提示先装加载器，
+        不能把 .jar 塞进原版目录（原版不读 mods，装了也不生效）。"""
         isolate = self.cfg.get("versionIsolation", True)
+        gv = gamever if gamever != "全部" else self._current_gamever()
+        if key == "mod":
+            lk = (loaders or [None])[0]
+            if not gv or not self._has_loader_version(gv, lk):
+                return None
+            if not isolate:
+                return content.install_dir_for(key, isolate=False)
+            return content.install_dir_for(key, version=self._resolve_mod_version_dir(gv, lk), isolate=True)
         if not isolate:
             return content.install_dir_for(key, isolate=False)
-        gv = gamever if gamever != "全部" else self._current_gamever()
         if not gv:
             return content.install_dir_for(key, isolate=False)
-        if key == "mod":
-            vname = self._resolve_mod_version_dir(gv, (loaders or [None])[0])
-        else:
-            vname = gv
-        return content.install_dir_for(key, version=vname, isolate=True)
+        return content.install_dir_for(key, version=gv, isolate=True)
+
+    def _need_loader_dialog(self, gamever):
+        """点下载模组但这个版本没有加载器：说清原因，并直接带去安装加载器页。"""
+        gv = str(gamever or self._current_gamever() or "").strip() or "这个版本"
+        self.set_status(f"{gv} 下没有模组加载器，.jar 模组装进去不会生效")
+        if messagebox.askyesno(
+                "需要模组加载器",
+                f"「{gv}」下面没有装模组加载器（Forge / NeoForge / Fabric）。\n\n"
+                "模组都是 .jar 文件，只能由模组加载器读取；原版游戏根本不会加载 mods 文件夹，"
+                "下载进去也不会生效。\n\n"
+                "要现在去「安装加载器」页给这个版本装一个吗？",
+                parent=self._visible_parent()):
+            try:
+                self.ver_var.set(str(gamever or self._current_gamever()))
+                self._name_edited = False
+                self._sync_ver_name()
+            except Exception:  # noqa: BLE001
+                pass
+            self.show_page("loader")
+            self._loader_query()
 
     @staticmethod
     def _dup_target(dest_dir, filename):
@@ -4853,7 +4955,7 @@ class MCLApp:
         lk = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None) if ctype != "全部" else None
         dest_dir = self._content_dest_dir(key, gamever, [lk] if lk else None)
         self._download_to(name, dest_dir, url, filename, sha1, size,
-                          note="下载完成后会自动打开该文件夹。")
+                          note="下载完成后会自动打开该文件夹。", gamever=gamever)
 
     def _mc_gv_bounds(self):
         """MC 最老 / 最新正式版，用来判断支持的版本是不是一直升到最新、一路降到底"""
@@ -4907,7 +5009,8 @@ class MCLApp:
                 # 免密钥（CFWidget 直链）：文件名已知，直接进确认框
                 fname = hit.get("file_name", "download.jar")
                 self._download_to(label, dest_dir, content.cfw_file_url(hit["file_id"], fname),
-                                  fname, None, hit.get("size") or hit.get("file_size"))
+                                  fname, None, hit.get("size") or hit.get("file_size"),
+                                  gamever=gamever)
                 return
             key_ = self.cfg.get("curseforgeKey", "")
             self.set_status(f"正在获取 {label} 的下载信息…")
@@ -4915,7 +5018,7 @@ class MCLApp:
             def on_file(info):
                 self._download_to(label, dest_dir, info["url"],
                                   info.get("filename", "download.jar"), info.get("sha1"),
-                                  info.get("size"))
+                                  info.get("size"), gamever=gamever)
 
             q1 = run_async(lambda: content.curse_pick_file(key_, hit),
                            on_error=lambda e: self._download_err(None, f"获取 {label} 下载信息失败", e))
@@ -4931,11 +5034,16 @@ class MCLApp:
         ver = str(vinfo.get("version_number") or "").strip()
         self._download_to((f"{label} {ver}" if ver else label), dest_dir, vinfo.get("url", ""),
                           vinfo.get("filename", "download.jar"), vinfo.get("sha1"),
-                          vinfo.get("size"))
+                          vinfo.get("size"), gamever=gamever)
 
-    def _download_to(self, name, dest_dir, url, filename, sha1=None, size=None, note=""):
+    def _download_to(self, name, dest_dir, url, filename, sha1=None, size=None, note="", gamever=""):
         """统一出口：先弹 Windows「保存」对话框（目录/文件名已预填），玩家点「保存」才下载。
-        下载交给右下角下载中心，后台进行、不挡主界面，完成后左下角弹通知。"""
+        下载交给右下角下载中心，后台进行、不挡主界面，完成后左下角弹通知。
+        dest_dir 为空说明目标版本没模组加载器（见 _content_dest_dir），直接引导去装加载器。"""
+        if not dest_dir:
+            self._need_loader_dialog(gamever)
+            self._dl_release()
+            return
         if not url:
             messagebox.showerror("错误", f"{name} 没有可用的下载地址", parent=self._visible_parent())
             self._dl_release()
