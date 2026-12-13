@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "235"
+MCL_BUILD = "236"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -1268,6 +1268,38 @@ class SplashScreen:
         if not any_:
             tk.Label(self._pick_inner, text="还没有下载任何版本。\n可在「下载」页下载版本后，再回来选择。",
                      font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=4, pady=18)
+        self._bind_pick_wheel()
+
+    def _bind_pick_wheel(self):
+        """版本选择弹窗：滚轮在列表任意位置都能滚（行是动态渲染的，渲染完再绑一次）。"""
+        cv = getattr(self, "_pick_canvas", None)
+        if cv is None:
+            return
+
+        def wheel(e):
+            try:
+                d = int(e.delta)
+            except (TypeError, ValueError):
+                d = 0
+            if d == 0:
+                return
+            step = int(-d / 40)
+            if step == 0:
+                step = -1 if d > 0 else 1
+            step = max(-12, min(12, step))
+            cv.yview_scroll(step, "units")
+            return "break"
+
+        def bind(w):
+            try:
+                w.bind("<MouseWheel>", wheel)
+            except Exception:
+                pass
+            for c in w.winfo_children():
+                bind(c)
+
+        bind(getattr(self, "_pick_inner", cv))
+        cv.bind("<MouseWheel>", wheel)
 
     def _render_group(self, title, items, default_open):
         head = tk.Frame(self._pick_inner, bg=PANEL, cursor="hand2")
