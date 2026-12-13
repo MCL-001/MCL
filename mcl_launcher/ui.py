@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "237"
+MCL_BUILD = "238"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -3391,7 +3391,7 @@ class MCLApp:
             f"MCL 启动器 {MCL_VERSION}（构建 {MCL_BUILD}）",
             "本程序为非官方第三方启动器，与 Mojang Studios / Microsoft 无隶属关系；"
             "Minecraft 及其相关素材的版权归 Mojang Studios 与 Microsoft 所有。",
-            "本程序免费发布，禁止任何形式的商用、转售或捆绑销售。",
+            "本程序依 MIT 许可证免费发布（许可证全文见下方），可自由使用、修改与分发。",
             "程序使用 Python 3.9、Tkinter、PyInstaller、Pillow 等开源组件；"
             "模组资源来自 Modrinth / CurseForge，版权归原作者所有。",
             "源码仓库：https://github.com/MCL-001/MCL",
@@ -3400,6 +3400,27 @@ class MCLApp:
             tk.Label(copy_body, text=line, font=(FONT, 9),
                      fg=FG if i == 0 else FG_DIM, bg=BG, justify="left",
                      wraplength=640, anchor="w").pack(anchor="w", pady=2)
+
+        tk.Label(copy_body, text="MIT License · Copyright (c) 2026 MCL",
+                 font=(FONT, 9, "bold"), fg=FG, bg=BG, anchor="w").pack(anchor="w", pady=(8, 2))
+        mit_paras = [
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of this "
+            "software and associated documentation files (the \"Software\"), to deal in the Software "
+            "without restriction, including without limitation the rights to use, copy, modify, merge, "
+            "publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons "
+            "to whom the Software is furnished to do so, subject to the following conditions:",
+            "The above copyright notice and this permission notice shall be included in all copies or "
+            "substantial portions of the Software.",
+            "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, "
+            "INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR "
+            "PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE "
+            "FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR "
+            "OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER "
+            "DEALINGS IN THE SOFTWARE.",
+        ]
+        for para in mit_paras:
+            tk.Label(copy_body, text=para, font=(FONT, 8), fg=FG_DIM, bg=BG,
+                     justify="left", wraplength=640, anchor="w").pack(anchor="w", pady=2)
 
     def _open_curse_key_page(self):
         import webbrowser
