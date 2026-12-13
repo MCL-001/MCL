@@ -1,3 +1,9 @@
+构建 248 更新说明
+================
+
+1. 修复 1.7.10 Forge 类库冲突导致的启动崩溃
+   · 修复 classpath 未按库名去重：同一库同时存在旧版与加载器覆盖版时（如 guava 15.0 / 16.0），旧版会先被加载，触发 NoSuchMethodError（FML 调 readLines(LineProcessor)）
+   · 同名库只保留最后出现的覆盖版，解决 1.7.10 旧 Forge 加载报 NoSuchMethodError / 类冲突的问题
 构建 247 更新说明
 ================
 

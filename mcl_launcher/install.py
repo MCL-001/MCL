@@ -625,7 +625,11 @@ def ensure_language(game_dir, code: str = "zh_cn") -> Path:
 
 # ---------------------------------------------------------------- 启动命令
 def build_classpath(vj: dict, client_jar: Path) -> str:
+    # 同一 groupId:artifactId 可能在扁平 json 里同时出现旧版与加载器覆盖版
+    # （如 1.7.10 的 guava 15.0 / 16.0）。只保留最后出现的覆盖版，避免旧版
+    # 先被加载而触发 NoSuchMethodError（FML AT 调 readLines(LineProcessor)）。
     parts = []
+    seen = {}
     for lib in vj.get("libraries", []):
         if not rule_allows(lib.get("rules")):
             continue
@@ -633,8 +637,13 @@ def build_classpath(vj: dict, client_jar: Path) -> str:
         if not url and not lib_artifact(lib).get("url"):
             continue
         p = paths.libraries_dir() / rel
-        if p.exists():
-            parts.append(str(p))
+        if not p.exists():
+            continue
+        key = _gaid(lib)
+        if key in seen:
+            parts.remove(seen[key])
+        parts.append(str(p))
+        seen[key] = str(p)
     parts.append(str(client_jar))
     return os.pathsep.join(parts)
 
