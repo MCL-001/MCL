@@ -84,7 +84,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "238"
+MCL_BUILD = "239"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -3278,12 +3278,6 @@ class MCLApp:
                  font=(FONT, 10), fg=FG, bg=BG).pack(side="left")
         self.update_btn = ttk.Button(urow, text="检查更新", command=self.check_update_now)
         self.update_btn.pack(side="left", padx=(12, 0))
-        self.update_check_var = tk.BooleanVar(value=bool(self.cfg.get("updateCheck", True)))
-        ttk.Checkbutton(urow, text="启动时检查更新", variable=self.update_check_var,
-                        command=self._toggle_update_check).pack(side="left", padx=(12, 0))
-        self.game_upd_var = tk.BooleanVar(value=bool(self.cfg.get("gameUpdateCheck", True)))
-        ttk.Checkbutton(urow, text="提醒 Minecraft 新版本", variable=self.game_upd_var,
-                        command=self._toggle_game_update).pack(side="left", padx=(12, 0))
         tk.Label(lfu, text="Minecraft 官方发布新的正式版或快照时，启动会弹「发现新的 Minecraft 版本」窗口（可忽略）。\n"
                            "启动器自身的更新信息来自 MCL.exe 旁边的 update.json（没有才去查 GitHub Release）。",
                  font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w")
@@ -5815,20 +5809,6 @@ class MCLApp:
             f"已选择：{i18n.label()}\n\n重启 MCL 后界面文案完整生效。",
             parent=self._visible_parent(),
         )
-
-    def _toggle_update_check(self):
-        try:
-            self.cfg.set("updateCheck", bool(self.update_check_var.get()))
-            self.cfg.save()
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _toggle_game_update(self):
-        try:
-            self.cfg.set("gameUpdateCheck", bool(self.game_upd_var.get()))
-            self.cfg.save()
-        except Exception:  # noqa: BLE001
-            pass
 
     def check_update_now(self):
         """设置页手动检查更新：有新版（含预览版）弹提示框，否则提示已是最新。"""

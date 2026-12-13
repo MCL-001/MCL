@@ -62,6 +62,9 @@ class Config:
         # 旧版微软登录 Client ID 已失效，自动迁移到可用 ID
         if d.get("msClientId") == "00000000402b5328":
             d["msClientId"] = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
+        # 这两个提醒开关已锁定为开启，旧配置里的关闭值一并强制纠正
+        d["updateCheck"] = True
+        d["gameUpdateCheck"] = True
         self.data = d
 
     def save(self):
