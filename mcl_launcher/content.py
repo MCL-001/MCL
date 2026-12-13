@@ -1038,19 +1038,14 @@ def neofabric_installer_info():
 
 
 def forge_versions(mcver):
-    """该游戏版本的 Forge 版本（maven-metadata，如 26.3-66.1.0），取最新 60 个稳定版"""
+    """该游戏版本的 Forge 版本（maven-metadata，如 26.3-66.1.0），取最新一批稳定版"""
     vs = _meta_versions([FORGE_MAVEN_MIRROR, FORGE_MAVEN_META])
     prefix = mcver + "-"
     out = [v for v in vs if v.startswith(prefix)]
-
-    def key(v):
-        try:
-            return [int(p) for p in v.split("-")[-1].split(".")]
-        except Exception:  # noqa: BLE001
-            return [0]
-
-    out.sort(key=key)
-    return _newest_first(out[-60:])
+    # 注意：1.7.10 的版本名是三段式 mcver-forgever-mcver（如 1.7.10-10.13.4.1614-1.7.10），
+    # 不能按 "-" 分段取末段做排序键（会取到 mcver 导致排序失效）。统一用 _num_key 提取全部数字排序。
+    out = _newest_first(out)
+    return out[:100]
 
 
 LOADER_ICONS = {
