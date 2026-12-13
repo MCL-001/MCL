@@ -14,11 +14,11 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 import tkinter as tk
-from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simpledialog, ttk
+from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simpledialog, ttk, colorchooser
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
-from . import auth, config as mclconfig, content, i18n, install, java, launch, manifest as mf, net, paths
+from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, moddeps, net, paths
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
 # 版本列表标题里的加载器短名（OptiFine 是模组，加载器页标注为「OptiFine（模组）」，列表里简写）
@@ -34,17 +34,121 @@ ACCENT_DARK = "#2ea043"
 WARN = "#e3b341"
 ERR = "#f85149"
 
+DEFAULT_ACCENT = "#3fb950"
+DEFAULT_FG = "#e8eaed"
+
+# 昼夜主题调色板：dark=夜晚（默认），light=白天
+THEME_PALETTES = {
+    "dark": {"BG": "#16181d", "PANEL": "#20242c", "PANEL2": "#262b34",
+             "FG": "#e8eaed", "FG_DIM": "#9aa4b0"},
+    "light": {"BG": "#f2f3f5", "PANEL": "#ffffff", "PANEL2": "#e6e8ec",
+              "FG": "#1c1f23", "FG_DIM": "#5b6470"},
+}
+THEME = "dark"
+
+
+def _shade(hex_color: str, factor: float = 0.82) -> str:
+    """把 #rrggbb 压暗一档，生成深色按钮色。"""
+    h = str(hex_color or "").lstrip("#")
+    if len(h) != 6:
+        return ACCENT_DARK
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    r, g, b = (max(0, min(255, int(c * factor))) for c in (r, g, b))
+    return "#%02x%02x%02x" % (r, g, b)
+
+
+def _apply_theme(name: str) -> None:
+    """把昼夜主题调色板写进全局常量。"""
+    global THEME, BG, PANEL, PANEL2, FG, FG_DIM
+    THEME = name if name in THEME_PALETTES else "dark"
+    p = THEME_PALETTES[THEME]
+    BG, PANEL, PANEL2 = p["BG"], p["PANEL"], p["PANEL2"]
+    FG, FG_DIM = p["FG"], p["FG_DIM"]
+
+
+def _apply_accent(hex_color: str) -> None:
+    """把保存的强调色写进全局常量；深色按钮色由亮色自动压暗。"""
+    global ACCENT, ACCENT_DARK
+    ACCENT = str(hex_color or DEFAULT_ACCENT).strip()
+    ACCENT_DARK = _shade(ACCENT)
+
+
+def _apply_fg(hex_color: str) -> None:
+    """把保存的字体（前景）颜色写进全局常量。"""
+    global FG
+    FG = str(hex_color or DEFAULT_FG).strip()
+
+
+def _is_hex_color(s: str) -> bool:
+    return bool(re.fullmatch(r"#[0-9a-fA-F]{6}", str(s or "")))
+
 FONT = "Microsoft YaHei UI"
-MCL_VERSION = "1.0.00.00"   # 对外版本号（正式版）
-MCL_BUILD = "186"           # 内部构建号，每次打包递增，仅用于部署追踪
+MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
+MCL_BUILD = "233"
+
+# 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
+_DETAIL_CACHE = {}
+_DETAIL_LOCK = threading.Lock()           # 内部构建号，每次打包递增，仅用于部署追踪
+
+# 打开着的详情窗口：滚轮改成全局分发，焦点不在详情窗口、指针停在哪个子控件上都能滚
+_DETAIL_WINDOWS = []
+
+
+def _detail_by_top(top):
+    for d in list(_DETAIL_WINDOWS):
+        try:
+            if d.top is top:
+                return d
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _detail_wheel_global(e):
+    """指针落在某个详情窗口里，就把滚轮交给那个窗口的版本列表。"""
+    d = None
+    try:
+        d = _detail_by_top(e.widget.winfo_toplevel())
+    except Exception:  # noqa: BLE001
+        d = None
+    if d is None:
+        # 事件可能被主窗口接走（焦点在主窗口时），按指针位置再找一次
+        try:
+            w = e.widget.winfo_containing(e.x_root, e.y_root)
+            if w is not None:
+                d = _detail_by_top(w.winfo_toplevel())
+        except Exception:  # noqa: BLE001
+            d = None
+    if d is not None:
+        return d._wheel_any(e)
+    return None
 
 VERSION_TABS = [("release", "正式版"), ("snapshot", "预览版"), ("old", "远古版"), ("april", "愚人节版")]
 CONTENT_TABS = [("mod", "模组"), ("modpack", "整合包"), ("datapack", "数据包"), ("resourcepack", "资源包"), ("shader", "光影")]
-KNOWN_LOADERS = {"fabric", "forge", "neoforge", "liteloader", "quilt"}
+KNOWN_LOADERS = {"fabric", "forge", "neoforge", "liteloader", "quilt", "neofabric"}
 TYPE_CN = {"mod": "模组", "modpack": "整合包", "datapack": "数据包",
            "resourcepack": "资源包", "shaderpack": "光影"}
 VTYPE_CN = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版",
             "old_alpha": "远古版", "april": "愚人节版"}
+
+
+def badge_widget(parent, ch, bg):
+    """R/B/A 通道方块：优先用内嵌方块图标，取不到图时退回字符色块。"""
+    img = badges.badge_photo(parent, ch)
+    if img is not None:
+        lb = tk.Label(parent, image=img, bg=bg, bd=0, padx=0, pady=0,
+                      highlightthickness=0)
+        lb._badge_img = img          # 留住引用，避免被回收成空白
+        return lb
+    c = (ch or "release").lower()
+    if c == "alpha":
+        letter, color = "A", "#f85149"
+    elif c == "beta":
+        letter, color = "B", "#d29922"
+    else:
+        letter, color = "R", "#2ea043"
+    return tk.Label(parent, text=letter, font=(FONT, 8, "bold"), fg="#ffffff",
+                    bg=color, width=2)
 
 
 def human_num(n):
@@ -88,6 +192,67 @@ def gv_span_text(vers, mc_min=None, mc_max=None):
     if bottom:
         return f"~ {hi}"
     return f"{lo} ~ {hi}"
+
+
+def _gv_era(v):
+    """版本号拆成（时代, 小版本）：1.x 是一个时代，26.x 以后是另一个时代"""
+    m = re.match(r"^(\d+)\.(\d+)", str(v))
+    if not m:
+        return None
+    return (0 if int(m.group(1)) == 1 else 1, int(m.group(2)))
+
+
+def _gv_adjacent(a, b):
+    ea, eb = _gv_era(a), _gv_era(b)
+    if not ea or not eb:
+        return True
+    if ea[0] == eb[0]:
+        return abs(ea[1] - eb[1]) <= 5          # 1.18 和 1.17 挨着，1.18 和 1.12 就断了
+    return abs(ea[0] - eb[0]) == 1              # 1.21 → 26.1 这种换时代算接着的
+
+
+def meta_head(loaders, vers, mc_min=None, mc_max=None, idx_map=None):
+    """PCL2 那种一行头：Fabric 1.17+ / Fabric/NeoForge 1.17+, 1.12.2。
+    规则：加载器最多显两个，超过两个就不写加载器、只写版本；
+    一条线支持到最新版 → 「最低版本+」；中间断开的另一条老版本线 → 追加「, 1.12.2」。"""
+    labs = []
+    for l in (loaders or []):
+        s = str(l).strip()
+        if not s or s.lower() not in content.LOADER_LABELS:
+            continue                      # 「library」「optimization」这类分类不是加载器，不显示
+        lab = content.LOADER_LABELS.get(s.lower(), s)
+        if lab not in labs:
+            labs.append(lab)
+    prefix = ("/".join(labs[:2]) + " ") if 0 < len(labs) <= 2 else ""
+
+    raw = [str(v).strip() for v in (vers or []) if re.match(r"^\d+\.\d+", str(v).strip())]
+    bad = ("snapshot", "-pre", "-rc", "-alpha", "-beta")
+    vs = [v for v in raw if not any(b in v.lower() for b in bad)] or raw
+    if not vs:
+        return "/".join(labs[:2]) if labs else ""
+
+    desc = sorted(set(vs), key=gv_sort_key, reverse=True)
+
+    def span(part, allow_plus):
+        hi, lo = part[0], part[-1]
+        if allow_plus and mc_max:
+            a, b = gv_sort_key(hi)[:2], gv_sort_key(mc_max)[:2]
+            if len(a) == 2 and len(b) == 2 and a >= b:
+                return f"{lo}+"
+        return lo if len(part) == 1 else f"{lo} ~ {hi}"
+
+    # 从最新的往下连，连不动的那一段就是「另一个单独版本」
+    chain = [desc[0]]
+    for v in desc[1:]:
+        if _gv_adjacent(chain[-1], v):
+            chain.append(v)
+        else:
+            break
+    rest = desc[len(chain):]
+    parts = [span(chain, True)]
+    if rest:
+        parts.append(span(rest, False))
+    return prefix + parts[0] + "".join(", " + p for p in parts[1:])
 
 
 def human_time(date_str):
@@ -140,7 +305,7 @@ def human_size(n):
 
 class ProgressDialog:
     def __init__(self, parent, title="请稍候", message="正在处理…", can_cancel=True,
-                 overall=False):
+                 overall=False, cancel_text="取消", keep_on_cancel=False):
         self.top = tk.Toplevel(parent)
         self.top.title(title)
         self.top.resizable(False, False)
@@ -153,6 +318,7 @@ class ProgressDialog:
         self.top.grab_set()
         self.cancelled = False
         self._cancel_lock = threading.Lock()
+        self._keep_on_cancel = bool(keep_on_cancel)
         self._indet = False
         frame = ttk.Frame(self.top, padding=16)
         frame.pack(fill="both", expand=True)
@@ -172,9 +338,12 @@ class ProgressDialog:
                      bg=BG, anchor="w").pack(fill="x", pady=(8, 0))
             self.bar_all = ttk.Progressbar(frame, length=440, mode="determinate", maximum=100)
             self.bar_all.pack(pady=(4, 0), fill="x")
-        btn = ttk.Button(frame, text="取消", command=self._cancel)
+        self._cancel_btn = ttk.Button(frame, text=cancel_text, command=self._cancel)
         if can_cancel:
-            btn.pack(pady=(8, 0), anchor="e")
+            self._cancel_btn.pack(pady=(8, 0), anchor="e")
+            if self._keep_on_cancel:
+                # 点窗口右上角 × 也算停止，不能让它只是把窗口关掉、后台继续下
+                self.top.protocol("WM_DELETE_WINDOW", self._cancel)
         self._center(parent)
         self._show_front()
 
@@ -200,6 +369,15 @@ class ProgressDialog:
     def _cancel(self):
         with self._cancel_lock:
             self.cancelled = True
+        if self._keep_on_cancel:
+            # 下载这类能收手的任务：先只打标记，窗口留着显示「正在停止…」，
+            # 等下载线程发现标记、清掉半截文件后由收尾逻辑统一关窗
+            try:
+                self._cancel_btn.config(text="正在停止…", state="disabled")
+                self.msg.set("正在停止下载…")
+            except tk.TclError:
+                pass
+            return
         self.top.destroy()
 
     def is_cancelled(self):
@@ -287,6 +465,11 @@ class LoginDialog:
     def __init__(self, parent, cfg, on_login, tab="offline"):
         self.cfg = cfg
         self.on_login = on_login
+        _apply_theme(cfg.get("theme", "dark"))
+        if _is_hex_color(cfg.get("accentColor", "")):
+            _apply_accent(cfg.get("accentColor"))
+        if _is_hex_color(cfg.get("fgColor", "")):
+            _apply_fg(cfg.get("fgColor"))
         self.top = tk.Toplevel(parent)
         self.top.title("账号登录")
         self.top.resizable(False, False)
@@ -392,20 +575,32 @@ class LoginDialog:
             messagebox.showerror("无法连接微软", str(e), parent=self.top)
             return
         code = dc.get("user_code", "")
-        uri = dc.get("verification_uri", "https://microsoft.com/devicelogin")
+        uri = dc.get("verification_uri") or "https://www.microsoft.com/link"
         self.ms_status.set(f"请在其他设备打开 {uri}\n输入代码：{code}")
-        if code and uri:
+        # 代码自动进剪贴板，浏览器里直接粘贴，不用手抄 8 位
+        try:
+            self.top.clipboard_clear()
+            self.top.clipboard_append(code)
+        except tk.TclError:
+            pass
+        if uri:
             try:
-                os.system(f'start "" "https://microsoft.com/devicelogin"')
+                webbrowser.open(uri)
             except Exception:  # noqa: BLE001
                 pass
         pd.close()
-        pd = ProgressDialog(self.top, "微软登录", f"请在浏览器中登录并输入代码 {code}\n等待授权中…", can_cancel=True)
+        pd = ProgressDialog(self.top, "微软登录",
+                            f"登录代码：{code}（已自动复制）\n在浏览器里粘贴该代码并登录…",
+                            can_cancel=True)
         device_code = dc.get("device_code", "")
+
+        def on_wait(sec, attempt):
+            pd.set_text(f"登录代码：{code}（已自动复制）\n等待浏览器授权…已等 {int(sec)} 秒")
 
         def wait():
             tokens = auth.ms_poll_token(client_id, device_code, interval=max(3, int(dc.get("interval", 5))),
-                                        timeout=int(dc.get("expires_in", 900)))
+                                        timeout=int(dc.get("expires_in", 900)), on_wait=on_wait)
+            pd.set_text("授权成功，正在换取 Minecraft 账号…")
             account = auth.ms_complete(tokens.get("access_token", ""))
             account["ms"]["refresh_token"] = tokens.get("refresh_token", "")
             return account
@@ -428,8 +623,13 @@ class SplashScreen:
         self._loader_labels = {}
         self._loader_photos = {}
         i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
+        _apply_theme(cfg.get("theme", "dark"))
+        if _is_hex_color(cfg.get("accentColor", "")):
+            _apply_accent(cfg.get("accentColor"))
+        if _is_hex_color(cfg.get("fgColor", "")):
+            _apply_fg(cfg.get("fgColor"))
         self.top = tk.Toplevel(root)
-        self.top.title(f"MCL {i18n.t('正式版')} {MCL_VERSION} · MineCraftLauncher")
+        self.top.title(f"MCL {i18n.t('正式版')} {MCL_VERSION}")
         self.top.resizable(True, True)
         self.top.minsize(860, 480)
         self.top.configure(bg=PANEL)
@@ -458,9 +658,10 @@ class SplashScreen:
         topbar.pack(fill="x")
         topbar.pack_propagate(False)
         tk.Label(topbar, text="MCL", font=("Segoe UI", 20, "bold"), fg=ACCENT, bg=PANEL2).pack(side="left", padx=(16, 6), pady=8)
-        tk.Label(topbar, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL2).pack(side="left", pady=8)
+        tk.Label(topbar, text=f"v{MCL_VERSION}", font=(FONT, 11), fg=FG_DIM, bg=PANEL2).pack(side="left", pady=8)
         for text, cmd in (("启动", self.do_launch),
                           ("下载", self._open_download),
+                          ("联机", self._open_lan),
                           ("设置", self.open_settings),
                           ("更多", self._about)):
             ttk.Button(topbar, text=text, command=cmd).pack(side="left", padx=(10, 0), pady=8)
@@ -526,6 +727,11 @@ class SplashScreen:
     def _open_download(self):
         """启动页顶部「下载」：进原版游戏页"""
         self.app.show_page("home")
+        self.open_main()
+
+    def _open_lan(self):
+        """启动页顶部「联机」：进联机大厅页"""
+        self.app.show_page("lan")
         self.open_main()
 
     def _open_mod(self):
@@ -705,18 +911,29 @@ class SplashScreen:
             messagebox.showerror("无法连接微软", str(e), parent=self.top)
             return
         code = dc.get("user_code", "")
+        uri = dc.get("verification_uri") or "https://www.microsoft.com/link"
         try:
-            webbrowser.open("https://microsoft.com/devicelogin")
+            self.top.clipboard_clear()
+            self.top.clipboard_append(code)
+        except tk.TclError:
+            pass
+        try:
+            webbrowser.open(uri)
         except Exception:  # noqa: BLE001
             pass
         pd = ProgressDialog(self.top, "微软登录",
-                            f"浏览器已打开，请输入代码\n{code}\n等待授权中…", can_cancel=True)
+                            f"登录代码：{code}（已自动复制）\n在浏览器里粘贴该代码并登录…",
+                            can_cancel=True)
         device_code = dc.get("device_code", "")
+
+        def on_wait(sec, attempt):
+            pd.set_text(f"登录代码：{code}（已自动复制）\n等待浏览器授权…已等 {int(sec)} 秒")
 
         def work():
             tokens = auth.ms_poll_token(client_id, device_code,
                                         interval=max(3, int(dc.get("interval", 5))),
-                                        timeout=int(dc.get("expires_in", 900)))
+                                        timeout=int(dc.get("expires_in", 900)), on_wait=on_wait)
+            pd.set_text("授权成功，正在换取 Minecraft 账号…")
             account = auth.ms_complete(tokens.get("access_token", ""))
             account["ms"]["refresh_token"] = tokens.get("refresh_token", "")
             return account
@@ -757,6 +974,52 @@ class SplashScreen:
         self.acc_var.set(self._acc_text())
         self._refresh_mode_state()
 
+    def _dedupe_versions(self, names):
+        """同一「MC版本 + 加载器 + 加载器版本」只算一个版本。
+        整合包实例常带着它底下跑的加载器本体（名字只差一个空格/下划线，
+        如 `1.21.8-Fabric 0.20.1` 继承 `1.21.8-Fabric_0.20.1`），
+        本体是纯依赖，不在列表里单列，否则看着就是两个重名版本。"""
+        import json as _json
+        vdir = paths.versions_dir()
+
+        def canon(vid):
+            p = content.parse_loader_vid(vid)
+            if p:
+                return p
+            p = content.parse_loader_vid(vid.replace(" ", "_"))
+            return p if p else (vid, "", "")
+
+        key = {n: canon(n) for n in names}
+        hidden = set()
+        for n in names:
+            try:
+                data = _json.loads((vdir / n / f"{n}.json").read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            inh = str(data.get("inheritsFrom") or "").strip()
+            if inh in key and inh != n and key[inh] == key[n]:
+                hidden.add(inh)
+
+        # 2) 同一个规范名的重复安装（如 26.3-Fabric_0.20.1 与 fabric-loader-0.20.1-26.3
+        #    互不继承）：玩过的那个留下，从没被当游戏目录用过的空壳不显示。
+        def played(n):
+            d = vdir / n
+            return any((d / f).exists() for f in ("options.txt", "saves", "logs"))
+
+        groups = {}
+        for n in names:
+            if n not in hidden and key[n][1]:
+                groups.setdefault(key[n], []).append(n)
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            used = [n for n in members if played(n)]
+            if len(used) == 1:
+                for n in members:
+                    if n != used[0]:
+                        hidden.add(n)
+        return [n for n in names if n not in hidden] if hidden else names
+
     def _downloaded_versions(self):
         """从 .minecraft\\versions\\ 读取已下载的版本文件夹(按清单顺序，新的在前)。"""
         try:
@@ -765,6 +1028,7 @@ class SplashScreen:
             dirs = []
         if not dirs:
             return []
+        dirs = self._dedupe_versions(dirs)
         order = {}
         for tab in ("release", "snapshot", "old"):
             for v in mf.versions_by_tab(self.app.manifest, tab):
@@ -927,6 +1191,8 @@ class SplashScreen:
         tk.Button(bottom, text="确定", font=(FONT, 10), bg=ACCENT_DARK, fg="#ffffff",
                   activebackground=ACCENT, activeforeground="#ffffff", relief="flat",
                   padx=20, pady=4, command=lambda: self._pick_ok(dlg)).pack(side="right")
+        tk.Label(bottom, text=f"MCL {MCL_VERSION} · 构建 {MCL_BUILD}", font=(FONT, 9),
+                 fg=FG_DIM, bg=BG).pack(side="right", padx=(0, 14))
 
         self._render_version_rows()
         dlg.after(60, lambda: self._pick_canvas.yview_moveto(0))
@@ -992,8 +1258,12 @@ class SplashScreen:
         loader_key = ""
         if vj:
             joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
+            if "neofabric" in joined or "vyskoyenebo" in joined:
+                loader, loader_key = "NeoFabric", "neofabric"
             for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
                                ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
+                if loader:
+                    break
                 if key in joined:
                     loader = label
                     loader_key = key
@@ -1658,9 +1928,15 @@ class MCLApp:
         self.ui_per = 20  # 每页最多显示 20 条
         self.search_cap = 10000  # 一次搜索最多拉取的条数上限（Modrinth offset 上限）
         self.search_ctx = {}        # content tab -> 当前搜索条件（供翻页增量加载）
+        self.search_seq = {}        # content tab -> 搜索版本号，丢弃过期异步结果
+        self.expanded = set()       # (tab, project_id) 当前展开的卡片
+        self.expand_data = {}       # (tab, project_id) -> {"deps": [...], "versions": [...]} 缓存
+        self.expand_all = set()     # (tab, project_id) 已点「显示全部版本」的卡片
+        self._card_bodies = {}      # (tab, project_id) -> 展开体 Frame（每次重绘重建）
         self.content_cache = {}     # (tab,来源,词,版本,类型) -> (时间,进度,结果)：避免切页重复联网
         self.content_loading = {}   # content tab -> 是否正在增量加载
         self.icon_loading = set()
+        self.icon_waiters = {}      # 图标 URL -> [(label, fallback)]，下载完成后统一回填，避免重绘丢图
         self.icon_cache = {}        # 图标 URL -> 原始字节（卡片重绘时直接复用，避免重复请求/丢图）
         self._zh_busy = set()       # 正在后台翻译的英文标题（避免重复请求）
         self._auto_searched = set()
@@ -1688,7 +1964,12 @@ class MCLApp:
             pass
 
         i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
-        self.root.title(f"MCL {i18n.t('正式版')} {MCL_VERSION} · MineCraftLauncher")
+        _apply_theme(cfg.get("theme", "dark"))
+        if _is_hex_color(cfg.get("accentColor", "")):
+            _apply_accent(cfg.get("accentColor"))
+        if _is_hex_color(cfg.get("fgColor", "")):
+            _apply_fg(cfg.get("fgColor"))
+        self.root.title(f"MCL {i18n.t('正式版')} {MCL_VERSION}")
         self.root.geometry("1080x700")
         self.root.minsize(980, 640)
         self.root.configure(bg=BG)
@@ -1746,9 +2027,10 @@ class MCLApp:
         top.pack(fill="x")
         top.pack_propagate(False)
         tk.Label(top, text="MCL", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=PANEL).pack(side="left", padx=(16, 4), pady=10)
-        tk.Label(top, text="MineCraftLauncher", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
+        tk.Label(top, text=f"v{MCL_VERSION}", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
         for text, cmd in (("启动", self.show_splash),
                           ("下载", lambda: self.show_page("home")),
+                          ("联机", lambda: self.show_page("lan")),
                           ("设置", lambda: self.show_page("settings")),
                           ("更多", self._about)):
             tk.Button(top, text=text, font=(FONT, 10), bg=PANEL, fg=FG,
@@ -1846,12 +2128,23 @@ class MCLApp:
         self.tab_settings = tk.Frame(pagebox, bg=BG)
         add_page("settings", self.tab_settings)
         self._build_settings()
+        # 联机大厅页
+        self.tab_lan = tk.Frame(pagebox, bg=BG)
+        add_page("lan", self.tab_lan)
+        self.lan_panel = lan.LanPanel(self, self.tab_lan)
         self.show_page("home")
+
+    # 这些顶级页面不显示左侧导航栏
+    NO_SIDEBAR_PAGES = {"lan", "settings"}
 
     def show_page(self, key):
         f = self.pages.get(key)
         if f:
             f.tkraise()
+        if key in self.NO_SIDEBAR_PAGES:
+            self.nav.pack_forget()
+        else:
+            self.nav.pack(side="left", fill="y")
         for k, b in self.nav_btns.items():
             b.configure(bg=ACCENT_DARK if k == key else PANEL2,
                         fg="#ffffff" if k == key else FG)
@@ -1920,19 +2213,24 @@ class MCLApp:
         self._loader_rows = {}
         self._loader_photos = {}
         loader_names = [("fabric", "Fabric"), ("forge", "Forge"), ("neoforge", "NeoForge"),
-                        ("quilt", "Quilt"), ("optifine", "OptiFine（模组）"), ("liteloader", "LiteLoader")]
+                        ("neofabric", "NeoFabric"), ("quilt", "Quilt"),
+                        ("optifine", "OptiFine（模组）"), ("liteloader", "LiteLoader")]
         self._loader_labels = dict(loader_names)
         self._loader_compat = {
             "fabric": {"fabric", "quilt"},
             "quilt": {"fabric", "quilt"},
+            # NeoFabric 是 Fabric 的魔改分支，装它就不能再叠 Fabric/Quilt（Loader 会打架）
+            "neofabric": {"neofabric"},
             "forge": {"forge", "optifine", "liteloader"},
             "neoforge": {"neoforge", "optifine"},
             "optifine": {"optifine", "forge", "neoforge", "liteloader"},
             "liteloader": {"liteloader", "forge", "optifine"},
         }
         for k, name in loader_names:
-            row = tk.Frame(box, bg=PANEL2)
-            row.pack(fill="x", pady=3)
+            outer = tk.Frame(box, bg=PANEL2)
+            outer.pack(fill="x", pady=3)
+            row = tk.Frame(outer, bg=PANEL2)
+            row.pack(fill="x")
             ph = self._loader_icon_photo(k)
             if ph is not None:
                 tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(8, 0))
@@ -1943,6 +2241,10 @@ class MCLApp:
             cb.pack(side="left", padx=8)
             cb.bind("<<ComboboxSelected>>", lambda e, kk=k: self._loader_pick(kk))
             self._loader_rows[k] = {"state": state, "cb": cb, "vers": []}
+            if k == "neofabric":
+                tk.Label(outer, text="⚠ 警告此加载器为测试版，请勿加载 Fabric 模组",
+                         font=(FONT, 9), fg=WARN, bg=PANEL2, anchor="w").pack(
+                    fill="x", padx=(44, 8), pady=(0, 4))
         self.root.after(150, self._loader_fill_latest)
         self.root.after(600, self._migrate_version_names)
 
@@ -2138,6 +2440,7 @@ class MCLApp:
         jobs = (("fabric", lambda: content.fabric_loader_versions(mcver)),
                 ("forge", lambda: content.forge_versions(mcver)),
                 ("neoforge", lambda: content.neoforge_versions(mcver)),
+                ("neofabric", lambda: content.neofabric_versions(mcver)),
                 ("quilt", lambda: content.quilt_loader_versions(mcver)),
                 ("optifine", lambda: content.optifine_versions(mcver)),
                 ("liteloader", lambda: content.liteloader_versions(mcver)))
@@ -2180,7 +2483,7 @@ class MCLApp:
                 r["state"].configure(text="查询失败", fg=WARN)
                 r["cb"].configure(state="disabled")
         self._loader_msg.configure(
-            text=f"支持 {n_ok}/6 个。显示「此版本没有这个加载器」表示该加载器没为这个游戏版本发布过。想装哪个就在下拉里选版本，兼容的可同时选（会一起安装），不兼容的会自动禁用。OptiFine 是模组不是加载器，可与 Forge/NeoForge/LiteLoader 共存。")
+            text=f"支持 {n_ok}/7 个。显示「此版本没有这个加载器」表示该加载器没为这个游戏版本发布过。想装哪个就在下拉里选版本，兼容的可同时选（会一起安装），不兼容的会自动禁用。OptiFine 是模组不是加载器，可与 Forge/NeoForge/LiteLoader 共存。NeoFabric 是 Fabric 魔改分支，只支持 1.20.1–1.20.6 与 1.21–1.21.11 这 18 个正式版，固定 Loader 1.2.0。")
 
     def _loader_download_game(self):
         mcver = self.ver_var.get().strip()
@@ -2306,6 +2609,14 @@ class MCLApp:
             pd.set_text("正在安装…")
             cmd = [java_exe, "-jar", str(jar), "install", "client", mcver,
                    "-loader", ver, "-install-dir", root_dir, "-noprofile"]
+        elif sel == "neofabric":
+            # NeoFabric 官方安装器会再从 GitHub 拖一遍 40MB 的 loader，网络差时基本卡死。
+            # 这里按 loader jar 自带的 fabric-installer.json 直接生成版本 json，等价且快。
+            jar = None
+            install.install_neofabric(mcver, ver,
+                                      progress=lambda d, t: pd.set(d, t),
+                                      set_text=lambda m: pd.set_text(m))
+            cmd = None
         elif sel == "forge":
             url = f"https://maven.minecraftforge.net/net/minecraftforge/forge/{ver}/forge-{ver}-installer.jar"
             jar = cache / f"forge-{ver}-installer.jar"
@@ -2352,7 +2663,7 @@ class MCLApp:
         # 3. 独立版本收尾（对齐 PCL2：加载器版本自带原版 jar；
         #    Fabric/Quilt 把继承 json 合并为独立 json；本次新建的原版文件夹删除）
         new_fids = []
-        if sel in ("fabric", "quilt", "forge", "neoforge"):
+        if sel in ("fabric", "quilt", "neofabric", "forge", "neoforge"):
             for d in list(vdir.iterdir()):
                 if d.is_dir() and d.name not in before:
                     fid = self._rename_version_dir(d.name, mcver, sel, ver, use_custom=not multi)
@@ -2392,6 +2703,7 @@ class MCLApp:
         return f"已安装 {label} {ver}（{mcver}）{extra}".rstrip()
 
     LOADER_ID_NAMES = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                       "neofabric": "NeoFabric",
                        "quilt": "Quilt", "optifine": "OptiFine", "liteloader": "LiteLoader"}
 
     def _canonical_ver_id(self, mcver, sel, ver):
@@ -2804,6 +3116,70 @@ class MCLApp:
         self.lang_box.bind("<<ComboboxSelected>>", self._lang_changed)
         tk.Label(lrow, text="共 14 种语言，切换后重启 MCL 完整生效",
                  font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left", padx=(10, 0))
+        # 外观主题（白天 / 夜晚）
+        lft = tk.LabelFrame(frm, text="外观主题", bg=BG, fg=ACCENT)
+        lft.pack(fill="x", pady=(0, 12))
+        trow = tk.Frame(lft, bg=BG)
+        trow.pack(fill="x", pady=2)
+        self._theme_var = tk.StringVar(value=THEME)
+        ttk.Radiobutton(trow, text="白天", value="light", variable=self._theme_var,
+                        command=self._pick_theme).pack(side="left", padx=(4, 10))
+        ttk.Radiobutton(trow, text="夜晚", value="dark", variable=self._theme_var,
+                        command=self._pick_theme).pack(side="left", padx=(0, 10))
+        tk.Label(lft, text="切换后立即生效；夜晚为深色，白天为浅色。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w")
+        # 字体颜色（文字前景色）
+        lff = tk.LabelFrame(frm, text="字体颜色", bg=BG, fg=ACCENT)
+        lff.pack(fill="x", pady=(0, 12))
+        frow = tk.Frame(lff, bg=BG)
+        frow.pack(fill="x", pady=2)
+        self._fg_preview = tk.Frame(frow, bg=FG, width=38, height=22,
+                                     highlightthickness=1, highlightbackground=PANEL2)
+        self._fg_preview.pack(side="left", padx=(2, 4))
+        self._fg_hex = tk.StringVar(value=FG)
+        fhe = ttk.Entry(frow, textvariable=self._fg_hex, width=10, font=(FONT, 9))
+        fhe.pack(side="left", padx=(0, 6))
+        fhe.bind("<Return>", lambda e: self._fg_hex_apply())
+        fhe.bind("<FocusOut>", lambda e: self._fg_hex_apply())
+        tk.Label(frow, text="预设：", font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        fg_presets = [("默认白", DEFAULT_FG), ("米白", "#f0e6d2"), ("浅灰", "#c8d0d8"),
+                      ("浅蓝", "#a8d8ff"), ("浅绿", "#b8e6b0"), ("粉", "#ffc2d1"),
+                      ("黄", "#ffe6a8"), ("深灰", "#9aa4b0")]
+        for name, color in fg_presets:
+            b = tk.Button(frow, text="", bg=color, relief="flat", width=3, height=1,
+                           activebackground=color, command=lambda c=color: self._pick_fg(c))
+            b.pack(side="left", padx=2)
+            b.tooltip = name
+        ttk.Button(frow, text="自定义…", command=self._pick_fg_custom).pack(side="left", padx=(8, 0))
+        ttk.Button(frow, text="恢复默认", command=self._reset_fg).pack(side="left", padx=(6, 0))
+        tk.Label(lff, text="文字颜色用在正文、标题和列表文字上；选好立即生效。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w")
+        # 界面配色（强调色）
+        lfc = tk.LabelFrame(frm, text="界面配色", bg=BG, fg=ACCENT)
+        lfc.pack(fill="x", pady=(0, 12))
+        crow = tk.Frame(lfc, bg=BG)
+        crow.pack(fill="x", pady=2)
+        self._accent_preview = tk.Frame(crow, bg=ACCENT, width=38, height=22,
+                                        highlightthickness=1, highlightbackground=PANEL2)
+        self._accent_preview.pack(side="left", padx=(2, 4))
+        self._accent_hex = tk.StringVar(value=ACCENT)
+        he = ttk.Entry(crow, textvariable=self._accent_hex, width=10, font=(FONT, 9))
+        he.pack(side="left", padx=(0, 6))
+        he.bind("<Return>", lambda e: self._accent_hex_apply())
+        he.bind("<FocusOut>", lambda e: self._accent_hex_apply())
+        tk.Label(crow, text="预设：", font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        presets = [("默认绿", DEFAULT_ACCENT), ("蓝", "#388bfd"), ("紫", "#a371f7"),
+                   ("红", "#f85149"), ("橙", "#fb8500"), ("青", "#39c5cf"),
+                   ("粉", "#f778ba"), ("黄", "#e3b341")]
+        for name, color in presets:
+            b = tk.Button(crow, text="", bg=color, relief="flat", width=3, height=1,
+                          activebackground=color, command=lambda c=color: self._pick_accent(c))
+            b.pack(side="left", padx=2)
+            b.tooltip = name
+        ttk.Button(crow, text="自定义…", command=self._pick_accent_custom).pack(side="left", padx=(8, 0))
+        ttk.Button(crow, text="恢复默认", command=self._reset_accent).pack(side="left", padx=(6, 0))
+        tk.Label(lfc, text="强调色用在按钮、选中标签、标题栏 Logo 和进度条上；选好立即生效，无需重启。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w")
         # 版本与更新
         lfu = tk.LabelFrame(frm, text="版本与更新", bg=BG, fg=ACCENT)
         lfu.pack(fill="x", pady=(0, 12))
@@ -2900,6 +3276,156 @@ class MCLApp:
     def _open_curse_key_page(self):
         import webbrowser
         webbrowser.open("https://console.curseforge.com")
+
+    # ---------------- 强调色（自定义配色）
+    def _refresh_accent_preview(self):
+        try:
+            self._accent_preview.configure(bg=ACCENT)
+            self._accent_hex.set(ACCENT)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _recolor_accent(self, old_light, old_dark, old_fg=None):
+        """遍历控件树，把旧强调色/深色按钮色/旧字体色替换成新色；ttk 控件走 _style() 刷新。"""
+        def walk(w):
+            for child in w.winfo_children():
+                try:
+                    for opt in ("fg", "foreground", "bg", "background",
+                                "activebackground", "activeforeground"):
+                        try:
+                            val = str(child.cget(opt))
+                        except tk.TclError:
+                            continue
+                        if not val:
+                            continue
+                        if val.lower() == old_light.lower():
+                            child.configure(**{opt: ACCENT})
+                        elif val.lower() == old_dark.lower():
+                            child.configure(**{opt: ACCENT_DARK})
+                        elif old_fg and val.lower() == old_fg.lower():
+                            child.configure(**{opt: FG})
+                except Exception:  # noqa: BLE001
+                    pass
+                walk(child)
+        walk(self.root)
+        self._style()
+
+    def _pick_accent(self, color):
+        if not _is_hex_color(color):
+            return
+        old_light, old_dark = ACCENT, ACCENT_DARK
+        self.cfg.set("accentColor", color)
+        self.cfg.save()
+        _apply_accent(color)
+        self._recolor_accent(old_light, old_dark)
+        self._refresh_accent_preview()
+
+    def _pick_accent_custom(self):
+        try:
+            _rgb, hex_color = colorchooser.askcolor(color=ACCENT, parent=self.tab_settings,
+                                                    title="选择强调色")
+        except Exception:  # noqa: BLE001
+            return
+        if hex_color:
+            self._pick_accent(hex_color)
+
+    def _reset_accent(self):
+        old_light, old_dark = ACCENT, ACCENT_DARK
+        self.cfg.set("accentColor", "")
+        self.cfg.save()
+        _apply_accent(DEFAULT_ACCENT)
+        self._recolor_accent(old_light, old_dark)
+        self._refresh_accent_preview()
+
+    def _accent_hex_apply(self):
+        v = (self._accent_hex.get() or "").strip()
+        if _is_hex_color(v):
+            self._pick_accent(v)
+        else:
+            self._refresh_accent_preview()
+
+    # ---------------- 外观主题（白天 / 夜晚）
+    def _recolor_theme(self, old_pal, new_pal):
+        """遍历控件树，把旧主题调色板颜色替换成新主题颜色；ttk 控件走 _style() 刷新。"""
+        keys = ("BG", "PANEL", "PANEL2", "FG", "FG_DIM")
+
+        def walk(w):
+            for child in w.winfo_children():
+                try:
+                    for opt in ("fg", "foreground", "bg", "background",
+                                "activebackground", "activeforeground"):
+                        try:
+                            val = str(child.cget(opt))
+                        except tk.TclError:
+                            continue
+                        if not val:
+                            continue
+                        low = val.lower()
+                        for k in keys:
+                            if low == old_pal[k].lower():
+                                child.configure(**{opt: new_pal[k]})
+                                break
+                except Exception:  # noqa: BLE001
+                    pass
+                walk(child)
+        walk(self.root)
+        self._style()
+
+    def _pick_theme(self):
+        name = self._theme_var.get()
+        if name not in THEME_PALETTES:
+            return
+        old_pal = {"BG": BG, "PANEL": PANEL, "PANEL2": PANEL2, "FG": FG, "FG_DIM": FG_DIM}
+        self.cfg.set("theme", name)
+        self.cfg.save()
+        _apply_theme(name)
+        if _is_hex_color(self.cfg.get("fgColor", "")):
+            _apply_fg(self.cfg.get("fgColor"))
+        new_pal = {"BG": BG, "PANEL": PANEL, "PANEL2": PANEL2, "FG": FG, "FG_DIM": FG_DIM}
+        self._recolor_theme(old_pal, new_pal)
+
+    # ---------------- 字体颜色（文字前景色）
+    def _refresh_fg_preview(self):
+        try:
+            self._fg_preview.configure(bg=FG)
+            self._fg_hex.set(FG)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _pick_fg(self, color):
+        if not _is_hex_color(color):
+            return
+        old_fg = FG
+        self.cfg.set("fgColor", color)
+        self.cfg.save()
+        _apply_fg(color)
+        self._recolor_accent(ACCENT, ACCENT_DARK, old_fg)
+        self._refresh_fg_preview()
+
+    def _pick_fg_custom(self):
+        try:
+            _rgb, hex_color = colorchooser.askcolor(color=FG, parent=self.tab_settings,
+                                                    title="选择文字颜色")
+        except Exception:  # noqa: BLE001
+            return
+        if hex_color:
+            self._pick_fg(hex_color)
+
+    def _reset_fg(self):
+        old_fg = FG
+        self.cfg.set("fgColor", "")
+        self.cfg.save()
+        _apply_fg(DEFAULT_FG)
+        self._recolor_accent(ACCENT, ACCENT_DARK, old_fg)
+        self._refresh_fg_preview()
+
+    def _fg_hex_apply(self):
+        v = (self._fg_hex.get() or "").strip()
+        if _is_hex_color(v):
+            self._pick_fg(v)
+        else:
+            self._refresh_fg_preview()
+
         # 游戏目录
         lf4b = tk.LabelFrame(frm, text="游戏目录（下载/运行的位置，默认 MCL 旁的 .minecraft）", bg=BG, fg=ACCENT)
         lf4b.pack(fill="x", pady=(0, 12))
@@ -3201,11 +3727,23 @@ class MCLApp:
         source_key = "curseforge" if source == "CurseForge" else (
             "modrinth" if source == "Modrinth" else "both")
         self.result_src[key] = source_key
+        self._content_top(key)      # 一按搜索就先回到顶上，不用等结果回来
         ctx = {"ptype": key, "name": name, "gamever": gamever, "gvs": gvs, "ctype": ctype,
                "source": source, "loaders": loaders, "categories": categories,
                "cf_off": 0, "mr_off": 0, "done": False}
+        # 中文关键词：本地「英文→中文」表反查英文原名，否则中文搜不到（列表里明明有）
+        aliases = []
+        if any("\u4e00" <= ch <= "\u9fff" for ch in name):
+            try:
+                aliases = [a for a in content.zh_reverse_query(name, limit=3) if a and a != name]
+            except Exception:  # noqa: BLE001
+                aliases = []
+        ctx["aliases"] = aliases
         self.search_ctx[key] = ctx
         self.content_loading[key] = False
+        # 新版本号：此前在途的异步批次回来时直接丢弃，避免旧搜索结果混入新列表
+        self.search_seq[key] = self.search_seq.get(key, 0) + 1
+        seq = self.search_seq[key]
         cached = self.content_cache.get(self._cache_key(key, ctx))
         if cached and time.time() - cached[0] < 180:
             ctx.update(cached[1])
@@ -3218,7 +3756,7 @@ class MCLApp:
         # 实测资源包 4.2s / 光影 7.3s），先拉 6 条把首屏压到 3-4 秒，剩下的静默补齐
         first = min(10 if (name or "").strip() else 6, self.ui_per)
         q = run_async(lambda: self._fetch_batch(ctx, 0, 0, first))
-        poll_queue(self.root, q, lambda res: self._search_ready(key, ctx, res), self._content_err)
+        poll_queue(self.root, q, lambda res: self._search_ready(key, ctx, res, seq), self._content_err)
 
     def _fetch_batch(self, ctx, cf_off, mr_off, limit):
         """按当前来源拉一批结果。「全部」时 CurseForge(镜像) 与 Modrinth(官方) 并行，省一段等待。"""
@@ -3254,14 +3792,42 @@ class MCLApp:
         else:
             mr_hits = do_mr()
 
+        n_cf, n_mr = len(cf_hits), len(mr_hits)
+        # 中文关键词反查到的英文原名：首屏再补搜一次，命中的结果并进来（翻页偏移只按原名算）
+        aliases = ctx.get("aliases") or []
+        if aliases and cf_off == 0 and mr_off == 0 and not name.isascii():
+            for alias in aliases:
+                lim = min(limit, 6)
+                if source in ("全部", "CurseForge"):
+                    try:
+                        cf_hits = list(cf_hits) + list(content.curse_search(key_, alias, ptype, gver,
+                                                                           limit=lim, offset=0))
+                    except Exception:  # noqa: BLE001
+                        pass
+                if source in ("全部", "Modrinth"):
+                    try:
+                        mr_hits = list(mr_hits) + list(content.modrinth_search(
+                            alias, ptype, game_versions=ctx["gvs"], loaders=ctx["loaders"],
+                            categories=ctx["categories"], limit=lim, offset=0))
+                    except Exception:  # noqa: BLE001
+                        pass
         hits = list(cf_hits) + list(mr_hits)
+        seen = set()
+        deduped = []
+        for h in hits:
+            k = (h.get("source"), h.get("project_id") or h.get("title"))
+            if k in seen:
+                continue
+            seen.add(k)
+            deduped.append(h)
+        hits = deduped
         hits.sort(key=lambda h: -(h.get("downloads") or 0))  # PCL 风格：两平台按下载量混排
-        cf_off += len(cf_hits)
-        mr_off += len(mr_hits)
+        cf_off += n_cf
+        mr_off += n_mr
         if source == "全部":
-            done = (len(cf_hits) < limit or err_cf is not None) and len(mr_hits) < limit
+            done = (n_cf < limit or err_cf is not None) and n_mr < limit
         else:
-            done = len(hits) < limit
+            done = (n_cf + n_mr) < limit
         return {"hits": hits, "cf_off": cf_off, "mr_off": mr_off, "done": done, "err_cf": err_cf}
 
     def _cache_key(self, key, ctx):
@@ -3274,7 +3840,9 @@ class MCLApp:
             list(self.results.get(key, []))
         )
 
-    def _search_ready(self, key, ctx, res):
+    def _search_ready(self, key, ctx, res, seq):
+        if self.search_seq.get(key) != seq:
+            return  # 已有更新的搜索，丢弃这份过期结果
         ctx["cf_off"], ctx["mr_off"], ctx["done"] = res["cf_off"], res["mr_off"], res["done"]
         if res.get("err_cf"):
             self.set_status(f"CurseForge 搜索失败({res['err_cf']})，已仅显示 Modrinth 结果")
@@ -3290,17 +3858,20 @@ class MCLApp:
         if not ctx or ctx.get("done") or self.content_loading.get(key):
             self._render_content_cards(key)
             return
+        seq = self.search_seq.get(key, 0)
         self.content_loading[key] = True
         if not quiet:
             self.set_status("正在加载下一页…（CurseForge 走 PCL 同款镜像，单页约数秒）")
             self._render_content_cards(key)
         q = run_async(lambda: self._fetch_batch(ctx, ctx["cf_off"], ctx["mr_off"], self.ui_per))
         poll_queue(self.root, q,
-                   lambda res: self._more_ready(key, ctx, res),
+                   lambda res: self._more_ready(key, ctx, res, seq),
                    lambda e: self._more_err(key, e))
 
-    def _more_ready(self, key, ctx, res):
+    def _more_ready(self, key, ctx, res, seq):
         self.content_loading[key] = False
+        if self.search_seq.get(key) != seq:
+            return  # 已有更新的搜索，丢弃这份过期增量
         ctx["cf_off"], ctx["mr_off"], ctx["done"] = res["cf_off"], res["mr_off"], res["done"]
         if res.get("err_cf"):
             self.set_status(f"CurseForge 加载失败({res['err_cf']})")
@@ -3389,9 +3960,21 @@ class MCLApp:
         if ps:
             ps["cur"] = 1
         self._render_content_cards(key)
+        self._content_top(key)       # 换了搜索结果就回到最顶上
         self._kick_translate(key, hits)
         if not quiet:
             self.set_status(f"找到 {len(hits)} 条结果（翻到页尾自动加载更多）")
+
+    def _content_top(self, key):
+        """把这一页的列表滚回最顶上（搜索换了结果时用，不用自己一路往上拖）。"""
+        cv = (self.content_canvas or {}).get(key)
+        if cv is None:
+            return
+        try:
+            cv.update_idletasks()
+            cv.yview_moveto(0)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _bind_card_click(self, widget, key, hit, msg=None):
         """把卡片及其所有子组件绑定点击打开详情（跳过按钮/输入框），
@@ -3410,12 +3993,196 @@ class MCLApp:
         for ch in widget.winfo_children():
             self._bind_card_click(ch, key, hit, msg=msg)
 
+    # ---------------- 卡片就地展开（PCL2 风格：前置资源 + 版本列表）
+    def _bind_card_toggle(self, widget, key, hit):
+        """点卡片任意位置展开/收起，按钮、输入框不接管。"""
+        try:
+            if isinstance(widget, (tk.Button, ttk.Button, ttk.Combobox, tk.Entry, tk.Text)):
+                return
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", lambda e, hh=hit: self._toggle_card(key, hh))
+        except Exception:  # noqa: BLE001
+            pass
+        for ch in widget.winfo_children():
+            self._bind_card_toggle(ch, key, hit)
+
+    def _toggle_card(self, key, hit):
+        pid = str(hit.get("project_id") or hit.get("title") or "")
+        ck = (key, pid)
+        body = self._card_bodies.get(ck)
+        if body is None:
+            return
+        try:
+            alive = bool(body.winfo_exists())
+        except Exception:  # noqa: BLE001
+            alive = False
+        if ck in self.expanded:
+            self.expanded.discard(ck)
+            try:
+                body.pack_forget()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        if not hit.get("project_id"):
+            return
+        self.expanded.add(ck)
+        if alive:
+            body.pack(fill="x")
+            self._render_expand_body(key, hit, body)
+
+    def _render_expand_body(self, key, hit, body):
+        """展开体：有缓存直接画，没有就先画「加载中」再后台拉版本/前置。"""
+        pid = str(hit.get("project_id") or "")
+        ck = (key, pid)
+        cached = self.expand_data.get(ck)
+        if cached:
+            self._fill_expand_body(key, hit, body, cached)
+            return
+        for w in body.winfo_children():
+            w.destroy()
+        tk.Label(body, text="正在加载前置资源与版本列表…", font=(FONT, 9), fg=FG_DIM,
+                 bg=PANEL, anchor="w").pack(fill="x", padx=64, pady=(2, 8))
+        src = "curseforge" if hit.get("source") == "curseforge" else "modrinth"
+        api_key = self.cfg.get("curseforgeKey", "")
+
+        def work():
+            out = {"deps": [], "versions": []}
+            if src == "curseforge":
+                out["versions"] = content.curseforge_project_versions(api_key, pid, limit=120)
+            else:
+                try:
+                    out["deps"] = content.modrinth_project_dependencies(pid)
+                except Exception:  # noqa: BLE001
+                    out["deps"] = []
+                out["versions"] = content.modrinth_project_versions(pid)
+            return out
+
+        def done(data):
+            if not data:
+                return
+            self.expand_data[ck] = data
+            try:
+                if not body.winfo_exists():
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            self._fill_expand_body(key, hit, body, data)
+
+        def failed(e):
+            try:
+                if not body.winfo_exists():
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            for w in body.winfo_children():
+                w.destroy()
+            tk.Label(body, text=f"加载失败：{e}", font=(FONT, 9), fg=ERR, bg=PANEL,
+                     anchor="w").pack(fill="x", padx=64, pady=(2, 8))
+
+        q = run_async(work)
+        poll_queue(self.root, q, done, failed)
+
+    @staticmethod
+    def _channel_badge(ch):
+        """R/B/A 通道方块：release 绿、beta 黄、alpha 红。"""
+        c = (ch or "release").lower()
+        if c == "alpha":
+            return "A", "#f85149"
+        if c == "beta":
+            return "B", "#d29922"
+        return "R", "#2ea043"
+
+    def _fill_expand_body(self, key, hit, body, data):
+        for w in body.winfo_children():
+            w.destroy()
+        tk.Frame(body, bg=PANEL2, height=1).pack(fill="x", padx=60, pady=(4, 6))
+        deps = data.get("deps") or []
+        versions = data.get("versions") or []
+        pad = 64
+        # ① 前置资源
+        tk.Label(body, text="前置资源", font=(FONT, 9, "bold"), fg=ACCENT,
+                 bg=PANEL, anchor="w").pack(fill="x", padx=pad)
+        if deps:
+            for d in deps[:10]:
+                r = tk.Frame(body, bg=PANEL)
+                r.pack(fill="x", padx=pad, pady=1)
+                tk.Label(r, text=d.get("title") or d.get("project_id", ""), font=(FONT, 9),
+                         fg=FG, bg=PANEL, anchor="w").pack(side="left")
+                ld = " / ".join(content.LOADER_LABELS.get(l, l) for l in (d.get("loaders") or []))
+                if ld:
+                    tk.Label(r, text=ld, font=(FONT, 8), fg=FG_DIM, bg=PANEL).pack(side="left", padx=(8, 0))
+                ttk.Button(r, text="下载", width=6,
+                           command=lambda dd=d: self._download_dep(key, dd)).pack(side="right")
+        else:
+            tk.Label(body, text="无必装前置（只装本体即可）", font=(FONT, 9), fg=FG_DIM,
+                     bg=PANEL, anchor="w").pack(fill="x", padx=pad, pady=(0, 4))
+        # ② 版本列表（该项目的全部版本，最新的在前）
+        tk.Label(body, text=f"版本列表（{len(versions)} 个）", font=(FONT, 9, "bold"), fg=ACCENT,
+                 bg=PANEL, anchor="w").pack(fill="x", padx=pad, pady=(8, 2))
+        if not versions:
+            tk.Label(body, text="没有查到版本文件", font=(FONT, 9), fg=FG_DIM,
+                     bg=PANEL, anchor="w").pack(fill="x", padx=pad)
+        show = versions if (key, str(hit.get("project_id") or "")) in self.expand_all else versions[:40]
+        for v in show:
+            row = tk.Frame(body, bg=PANEL)
+            row.pack(fill="x", padx=pad, pady=1)
+            bd = badge_widget(row, v.get("channel"), PANEL)
+            bd.pack(side="left", padx=(0, 6))
+            vn = v.get("version_number") or v.get("filename", "")
+            tk.Label(row, text=vn, font=(FONT, 9), fg=FG, bg=PANEL, anchor="w",
+                     width=30).pack(side="left")
+            gvs = [str(g) for g in (v.get("game_versions") or [])]
+            gtxt = ", ".join(gvs[:4]) + ("…" if len(gvs) > 4 else "")
+            tk.Label(row, text=gtxt, font=(FONT, 8), fg=FG_DIM, bg=PANEL,
+                     anchor="w").pack(side="left", padx=(0, 8))
+            ld = " / ".join(content.LOADER_LABELS.get(l, l) for l in (v.get("loaders") or []))
+            if ld:
+                tk.Label(row, text=ld, font=(FONT, 8), fg=FG_DIM, bg=PANEL).pack(side="left", padx=(0, 8))
+            ttk.Button(row, text="下载", width=6,
+                       command=lambda vv=v: self._download_expand_version(key, hit, vv)).pack(side="right")
+            tk.Label(row, text=v.get("date", ""), font=(FONT, 8), fg=FG_DIM,
+                     bg=PANEL).pack(side="right", padx=(0, 8))
+        if len(versions) > len(show):
+            more = tk.Frame(body, bg=PANEL)
+            more.pack(fill="x", padx=pad)
+            ttk.Button(more, text=f"显示全部 {len(versions)} 个版本",
+                       command=lambda: self._show_all_versions(key, hit, body)).pack(side="left", pady=(2, 0))
+
+    def _show_all_versions(self, key, hit, body):
+        ck = (key, str(hit.get("project_id") or ""))
+        self.expand_all.add(ck)
+        data = self.expand_data.get(ck)
+        if data:
+            self._fill_expand_body(key, hit, body, data)
+
+    def _download_expand_version(self, key, hit, ver):
+        """展开体里点某个具体版本的「下载」：直接落该版本文件。"""
+        gamever = self._filter_values(key)("gamever")
+        ctype = self._filter_values(key)("ctype")
+        lk = next((o for o, lab in content.LOADER_LABELS.items() if lab == ctype), None) if ctype != "全部" else None
+        loaders = [lk] if lk else (ver.get("loaders") or None)
+        dest_dir = self._content_dest_dir(key, gamever, loaders)
+        name = (hit.get("title_zh") or hit.get("title") or "内容").strip()
+        vn = ver.get("version_number") or ""
+        self._download_to(f"{name} {vn}".strip(), dest_dir, ver.get("url", ""),
+                          ver.get("filename", "download.jar"), ver.get("sha1"))
+
+    def _download_dep(self, key, dep):
+        """展开体里点前置的「下载」：按当前筛选拉该前置的匹配版本。"""
+        gamever = self._filter_values(key)("gamever")
+        gvs = None if gamever == "全部" else [gamever]
+        dest_dir = self._content_dest_dir(key, gamever, None)
+        title = dep.get("title") or dep.get("project_id", "")
+        hit = {"project_id": dep.get("project_id"), "title": title, "source": "modrinth"}
+        self._download_hit(key, hit, title, dest_dir, None, gamever)
+
     def _render_content_cards(self, key):
         inner = self.content_inner.get(key)
         if inner is None:
             return
         for w in inner.winfo_children():
             w.destroy()
+        self._card_bodies = {}
         hits = self.results.get(key, [])
         ps = self.page_state.get(key, {"cur": 1, "per": self.ui_per, "total": 1})
         ps["per"] = self.ui_per
@@ -3467,24 +4234,20 @@ class MCLApp:
                     tk.Label(head, text="作者: " + h.get("author", ""), font=(FONT, 8), fg=FG_DIM,
                              bg=PANEL, anchor="w").pack(fill="x")
                 loaders_shown = [content.LOADER_LABELS.get(t, t) for t in h.get("loaders", []) if t in KNOWN_LOADERS]
-                if loaders_shown:
-                    tags = " / ".join(loaders_shown)
-                else:
+                # PCL2 式一行头：加载器 + 版本（最多两个加载器；超过两个只写版本；分段用「, 另一段」）
+                raw_vers = [str(v) for v in (h.get("versions") or []) if str(v).strip()]
+                mc_min, mc_max = self._mc_gv_bounds()
+                head_txt = meta_head(h.get("loaders") or [], raw_vers, mc_min, mc_max, self._gv_index())
+                if not head_txt:
                     pt = h.get("project_type", "")
-                    tags = TYPE_CN.get(pt, pt) if pt else ""
-                if tags:
-                    tk.Label(card, text=tags, font=(FONT, 9), fg=ACCENT, bg=PANEL,
+                    head_txt = (TYPE_CN.get(pt, pt) if pt else "") or " ".join(loaders_shown)
+                if head_txt:
+                    tk.Label(card, text=head_txt, font=(FONT, 9), fg=ACCENT, bg=PANEL,
                              anchor="w").pack(fill="x", padx=64)
                 desc = (h.get("description") or "").strip()
                 if desc:
                     tk.Label(card, text=desc, font=(FONT, 9), fg=FG_DIM, bg=PANEL,
                              anchor="w", justify="left", wraplength=560).pack(fill="x", padx=64)
-                # PCL 风格版本显示：全版本 / 最低~ / ~最高 / 最低~最高（所有内容类型通用）
-                raw_vers = [str(v) for v in (h.get("versions") or []) if str(v).strip()]
-                mc_min, mc_max = self._mc_gv_bounds()
-                vers = "版本：" + gv_span_text(raw_vers, mc_min, mc_max)
-                tk.Label(card, text=vers, font=(FONT, 9), fg=ACCENT, bg=PANEL,
-                         anchor="w", justify="left").pack(fill="x", padx=64, pady=(2, 0))
                 row3 = tk.Frame(card, bg=PANEL)
                 row3.pack(fill="x", padx=64, pady=(2, 8))
                 srcs = h.get("sources") or [h.get("source")]
@@ -3492,13 +4255,19 @@ class MCLApp:
                                        for s in srcs if s)
                 info = f"↓{human_num(h.get('downloads', 0))}  ↑{human_time(h.get('date', ''))}   {src_label}"
                 tk.Label(row3, text=info, font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(side="right")
-                # 卡片构建完成后统一绑定：点任意位置打开详情（此前绑定过早，子组件未建好导致点标题/描述无反应）
+                # 点击整张卡片就地展开/收起（PCL2 风格）：先绑头部，展开体后建，避免绑到展开体内部控件
                 if h.get("project_id"):
                     card.configure(cursor="hand2")
                     self._bind_card_click(card, key, h)
                 else:
                     card.configure(cursor="hand2")
                     self._bind_card_click(card, key, h, msg="该条目暂无详情数据，无法安装")
+                body = tk.Frame(card, bg=PANEL)
+                ck = (key, str(h.get("project_id") or h.get("title") or ""))
+                self._card_bodies[ck] = body
+                if ck in self.expanded and h.get("project_id"):
+                    body.pack(fill="x")
+                    self._render_expand_body(key, h, body)
         # 分页状态
         pv = self.page_prev.get(key)
         pn = self.page_next.get(key)
@@ -3538,19 +4307,37 @@ class MCLApp:
         if url in self.icon_cache:
             self._icon_ready(label, self.icon_cache[url], fallback)
             return
+        # 关键：下载中的图标也要把 label 记下来。卡片重绘会新建 label，
+        # 老代码直接 return，新 label 就永远等不到回调，图标整片空白。
+        self.icon_waiters.setdefault(url, []).append((label, fallback))
         if url in self.icon_loading:
             return
         self.icon_loading.add(url)
 
         def work():
-            try:
-                raw = net.get_bytes(url, timeout=15,
-                                    headers={"User-Agent": "MCL/1.0 (MinecraftLauncher; +contact)"})
-            except Exception:  # noqa: BLE001
-                raw = None
-            self.icon_cache[url] = raw
+            raw = None
+            for attempt in range(3):        # 网络抖一下就永久空白太亏，重试两次
+                try:
+                    raw = net.get_bytes(url, timeout=15,
+                                        headers={"User-Agent": "MCL/1.0 (MinecraftLauncher; +contact)"})
+                    if raw:
+                        break
+                except Exception:  # noqa: BLE001
+                    raw = None
+                time.sleep(0.4 * (attempt + 1))
+            if raw:
+                self.icon_cache[url] = raw
             self.icon_loading.discard(url)
-            self.root.after(0, lambda: self._icon_ready(label, raw, fallback))
+
+            def apply():
+                items = self.icon_waiters.pop(url, [])
+                for lb, fb in items:
+                    self._icon_ready(lb, raw, fb)
+
+            try:
+                self.root.after(0, apply)
+            except Exception:  # noqa: BLE001
+                apply()
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -3655,6 +4442,23 @@ class MCLApp:
             return None, None
         return min(rel, key=gv_sort_key), max(rel, key=gv_sort_key)
 
+    def _gv_index(self):
+        """MC 正式版在清单里的顺序号（越新越大），用来判断两个版本是不是挨着的"""
+        cached = getattr(self, "_gv_idx_cache", None)
+        if cached is not None:
+            return cached
+        idx = {}
+        try:
+            rel = [v.get("id", "") for v in mf.list_versions(self.manifest)
+                   if v.get("type") == "release" and v.get("id")]
+            n = len(rel)
+            for i, vid in enumerate(rel):
+                idx.setdefault(vid, n - i)
+        except Exception:  # noqa: BLE001
+            idx = {}
+        self._gv_idx_cache = idx
+        return idx
+
     def _download_card(self, key, hit):
         gamever = self._filter_values(key)("gamever")
         ctype = self._filter_values(key)("ctype")
@@ -3723,8 +4527,9 @@ class MCLApp:
         # 选的就是启动器算好的那个文件且已存在 → 不必重下；选到别的位置则照常写入
         skip_if_exists = str(Path(chosen).resolve()).lower() == str(default.resolve()).lower()
         self.set_status(f"正在下载 {name} → {target_dir}")
-        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {target_dir}…")
-        state = {"skipped": False}
+        pd = ProgressDialog(self._visible_parent(), f"下载 {name}", f"保存到 {target_dir}…",
+                            cancel_text="停止下载", keep_on_cancel=True)
+        state = {"skipped": False, "had_file": Path(out).exists()}
 
         def work():
             dest = Path(out)
@@ -3732,13 +4537,17 @@ class MCLApp:
                 state["skipped"] = True
                 return dest
             return net.download(url, dest, sha1=sha1,
-                                progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)))
+                                progress=lambda d, t: (pd.set_text(f"下载中 {d // 1048576}MB"), pd.set(d, t)),
+                                cancel=pd.is_cancelled)
 
         def done(p):
             msg = (f"文件已存在，未重复下载:\n{p}" if state["skipped"] else f"已下载到:\n{p}")
             self._download_done(pd, msg)  # 完成只弹提示，不自动打开文件夹
 
         def failed(e):
+            if isinstance(e, net.DownloadCancelled):
+                self._download_cancelled(pd, name, out, state["had_file"])
+                return
             self._download_err(pd, f"下载 {name} 失败", e)
 
         q = run_async(work, on_done=done, on_error=failed)
@@ -3872,6 +4681,33 @@ class MCLApp:
         messagebox.showerror(title, str(e), parent=self._visible_parent())
         self._dl_release()
 
+    def _download_cancelled(self, pd, name, path, had_file=False):
+        """玩家点了「停止下载」：停掉下载线程，把没下完的半截文件删掉。
+        原本就存在的同名文件不动（那种情况是续传/跳过，删了等于毁玩家文件）。"""
+        try:
+            pd.close()
+        except Exception:  # noqa: BLE001
+            pass
+        p = Path(path)
+        if not had_file:
+            victims = [p, Path(str(p) + ".part")]
+            try:
+                victims += list(p.parent.glob(p.name + ".shard*"))
+                victims += list(p.parent.glob(p.name + ".part.shard*"))
+            except OSError:
+                pass
+            for f in victims:
+                try:
+                    if f.is_file():
+                        f.unlink()
+                except OSError:
+                    pass
+        self.set_status(f"已停止下载 {name}")
+        messagebox.showinfo("已停止下载",
+                            f"已停止下载「{name}」，没下完的文件已删除。",
+                            parent=self._visible_parent())
+        self._dl_release()
+
     def _resolve_mod_version_dir(self, gamever, loader_key=None):
         """模组落点必须是「这个游戏版本 + 这个加载器」的目录，不能瞎猜：
         1) 类型筛选指定了加载器（Forge/NeoForge/Fabric/Quilt）就只认它；
@@ -3889,7 +4725,8 @@ class MCLApp:
             p = content.parse_loader_vid(d.name)
             if not p or p[0] != gamever:
                 continue
-            if p[1] not in ("fabric", "forge", "neoforge", "quilt", "optifine", "liteloader"):
+            if p[1] not in ("fabric", "forge", "neoforge", "quilt", "optifine",
+                            "liteloader", "neofabric"):
                 continue
             if loader_key and p[1] != loader_key:
                 continue
@@ -4034,15 +4871,32 @@ class MCLApp:
                                 return n
                     sane = [n for n in fcands
                             if infos[n][1] is None or infos[n][1] == infos[n][0]]
+                    if not sane:
+                        # 本地只剩「自报版本号坏掉」的构建（如 1.12.2 的 14.23.5.2856 自报
+                        # 14.23.5.0），拿它垫底必然让 CTM/JEI 这类要求 forge>=2807 的模组
+                        # 直接拒绝加载，宁可返回空让上层提示补装正确构建
+                        return ""
                     pool = sane or fcands
                     # 优先干净的本体加载器版本，别继承另一个整合包的版本目录
                     free = [n for n in pool if not self._is_modpack_version(n)]
                     pool = free or pool
                     return sorted(pool, key=lambda n: (len(n), n))[0]
             if loader and loader != "forge":
-                hit = [n for n in cands if loader in n.lower()]
+                want = str(deps.get("fabric-loader") or deps.get("quilt-loader") or "").strip()
+                def usable(n):
+                    v = install.load_local_json(n)
+                    return bool(v and (v.get("libraries") or v.get("inheritsFrom"))
+                                and (v.get("mainClass") or v.get("inheritsFrom")))
+                hit = [n for n in cands if loader in n.lower() and usable(n)]
+                if want and hit:
+                    exact = [n for n in hit if want in n]
+                    if exact:  # 加载器版本要对得上（0.20.1 的包别继承到 0.19.5 去）
+                        return sorted(exact, key=len)[0]
                 if hit:
                     return sorted(hit, key=len)[0]
+                # 没有任何可用的加载器版本：返回空，让上层提示先装加载器，
+                # 不要写一个指向空目录的指针版（启动时只会 404
+                return ""
             others = [n for n in cands if n != mc]
             if others:
                 return sorted(others, key=len)[0]
@@ -4224,7 +5078,8 @@ class MCLApp:
             self.set_status(f"「{name}」正在安装中，等它装完再来")
             self._dl_release()
             return
-        pd = ProgressDialog(self._visible_parent(), f"安装整合包 {name}", "正在下载整合包…")
+        pd = ProgressDialog(self._visible_parent(), f"安装整合包 {name}", "正在下载整合包…",
+                            cancel_text="停止下载", keep_on_cancel=True)
         busy.add(key)
 
         def work():
@@ -4233,7 +5088,8 @@ class MCLApp:
             vinfo = fileinfo or content.modrinth_pick_version(hit["project_id"], loaders=loaders)
             pack_file = cache / net.sanitize_filename(vinfo["filename"])
             net.download(vinfo["url"], pack_file, sha1=vinfo.get("sha1"),
-                         progress=lambda d, t: (pd.set_text(f"下载整合包 {d // 1048576}MB"), pd.set(d, t)))
+                         progress=lambda d, t: (pd.set_text(f"下载整合包 {d // 1048576}MB"), pd.set(d, t)),
+                         cancel=pd.is_cancelled)
             record = content.install_modpack_file(pack_file, name=name, progress=lambda m, d, t: (pd.set_text(m), pd.set(d, t)))
             record["source"] = "modrinth"
             self._archive_pack_file(pack_file, record)
@@ -4267,6 +5123,17 @@ class MCLApp:
 
         def fail(e):
             busy.discard(key)
+            if isinstance(e, net.DownloadCancelled):
+                try:
+                    pd.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.set_status(f"已停止下载整合包 {name}")
+                messagebox.showinfo("已停止下载",
+                                    f"已停止下载整合包「{name}」，没下完的文件已删除。",
+                                    parent=self._visible_parent())
+                self._dl_release()
+                return
             self._download_err(pd, f"安装 {name} 失败", e)
 
         q = run_async(work, on_done=done, on_error=fail)
@@ -4389,6 +5256,57 @@ class MCLApp:
         rel = mf.latest_release(self.manifest)
         return rel.get("id")
 
+    def _repair_modpack_base(self, vid):
+        """整合包指针版的底层版本丢了（典型的 json 指向一个空目录）时，
+        在本机已装版本里挑一个同 MC 版本、同加载器、加载器版本也对的替换指针。
+        返回新底层版本名，修不了返回 None。"""
+        import json
+        vdir = paths.versions_dir()
+        jf = vdir / vid / f"{vid}.json"
+        try:
+            cur = json.loads(jf.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+        old = str(cur.get("inheritsFrom") or "")
+        if not old:
+            return None
+        # 从旧指针名拆原版版本 / 加载器 / 加载器版本，如 26.2-Fabric_0.19.5
+        m = re.match(r"^([0-9][^_-]*(?:-pre[0-9]+)?)-([A-Za-z]+)_(.+)$", old)
+        mc, loader, ver = (m.group(1), m.group(2).lower(), m.group(3)) if m else (old, "", "")
+        best = None
+        alt = None
+        try:
+            dirs = [d for d in vdir.iterdir() if d.is_dir()]
+        except OSError:
+            return None
+        for d in dirs:
+            n = d.name
+            if n == vid or self._is_modpack_version(n):
+                continue
+            if mc and not (n == mc or n.startswith(mc + "-")):
+                continue
+            if loader and loader not in n.lower():
+                continue
+            v = install.load_local_json(n)
+            if not v or not (v.get("libraries") or []) or not v.get("mainClass"):
+                continue
+            if ver and ver in n:
+                best = n
+                break
+            if alt is None:
+                alt = n
+        best = best or alt
+        if not best or best == old:
+            return None
+        cur["inheritsFrom"] = best
+        cur["jar"] = best
+        try:
+            jf.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            return None
+        logging.getLogger("mcl.ui").warning("整合包 %s 底层版本 %s → %s", vid, old, best)
+        return best
+
     def launch_version(self, vid, game_dir=None):
         if not vid:
             return
@@ -4432,6 +5350,15 @@ class MCLApp:
             pd.close()
             messagebox.showerror("启动失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
             return
+        # 指针版整合包找不到底层版本（合并后没有 mainClass）：就近找一个同 MC、
+        # 同加载器的可用版本把指针改过去，省得玩家手动重装加载器
+        if not vj.get("mainClass") or not (vj.get("libraries") or []):
+            if self._repair_modpack_base(vid):
+                entry = self._find_entry(vid) or entry
+                try:
+                    vj = self._version_json_typed(entry)
+                except Exception:  # noqa: BLE001
+                    pass
         needed = install.java_major(vj)
 
         def prepare():
@@ -4500,6 +5427,18 @@ class MCLApp:
                 mem = java.auto_memory_mb() if self.cfg.get("memoryAuto", True) else int(self.cfg.get("memoryMB", 4096))
             natives = install.ensure_natives(vj, lambda m, d, t: None)
             gdir = game_dir or paths.game_dir()
+            # 自动补齐模组前置：mods 里缺前置进游戏必报错，这里启动前补上
+            try:
+                got = moddeps.ensure(
+                    Path(gdir) / "mods",
+                    moddeps.mc_version_of(vj, vid),
+                    moddeps.detect_loader(vj),
+                    progress=lambda m: pd.set_text(m),
+                )
+                if got:
+                    logging.getLogger("mcl.ui").info("启动前自动补齐前置: %s", ", ".join(got))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("mcl.ui").exception("自动补齐前置失败，已忽略")
             # 启动前把游戏语言写成简体中文（老版本 options.txt 同样适用）
             try:
                 install.ensure_language(gdir)
@@ -5087,6 +6026,9 @@ class VersionSettings:
         except Exception:  # noqa: BLE001
             pass
         joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
+        # NeoFabric 的库名里也带 fabric，必须先判，否则会被认成 Fabric
+        if "neofabric" in joined or "vyskoyenebo" in joined:
+            return "NeoFabric"
         for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
                            ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
             if key in joined:
@@ -5369,12 +6311,12 @@ class VersionSettings:
         nb.add(tab, text="Mod管理")
         self._mods_tab = tab
         vj = self._version_json()
-        loader = self._loader(vj)
-        self._mods_loader = loader
+        loader_label = self._loader(vj)
+        self._mods_loader = moddeps._loader_key(loader_label) if loader_label else ""
 
         head = tk.Frame(tab, bg=PANEL)
         head.pack(fill="x", padx=16, pady=(12, 6))
-        tk.Label(head, text="Mod 管理" + (f"  ·  {loader}" if loader else "  ·  原版"),
+        tk.Label(head, text="Mod 管理" + (f"  ·  {loader_label}" if loader_label else "  ·  原版"),
                  font=(FONT, 11, "bold"), fg=ACCENT, bg=PANEL).pack(side="left")
 
         bar = tk.Frame(tab, bg=PANEL)
@@ -5386,6 +6328,7 @@ class VersionSettings:
         tk.Button(bar, text="下载新 Mod", command=self._goto_download, bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         tk.Button(bar, text="全选", command=self._select_all, bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         tk.Button(bar, text="刷新", command=self._refresh_mods, bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
+        tk.Button(bar, text="检查更新", command=lambda: self._check_mod_updates(False), bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         self._search_var.trace_add("write", lambda *_: self._refresh_mods())
 
         body = tk.Frame(tab, bg=PANEL)
@@ -5396,16 +6339,25 @@ class VersionSettings:
         self._mod_list.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self._mod_list.pack(side="left", fill="both", expand=True)
+        self._mod_updates = {}
+        self._upd_cache = {}
+        self._upd_checking = False
+        self._mod_list.bind("<ButtonRelease-1>", self._on_mod_list_click)
 
         bottom = tk.Frame(tab, bg=PANEL)
         bottom.pack(fill="x", padx=16, pady=6)
         tk.Button(bottom, text="禁用选中", command=lambda: self._set_mods_enabled(False), bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         tk.Button(bottom, text="启用选中", command=lambda: self._set_mods_enabled(True), bg=PANEL2, fg=FG, relief="flat", padx=8).pack(side="left", padx=4)
         tk.Button(bottom, text="删除选中", command=self._delete_mods, bg="#3a2023", fg=ERR, relief="flat", padx=8).pack(side="left", padx=4)
+        tk.Button(bottom, text="模组信息", command=self._mod_info, bg=PANEL2, fg=ACCENT, relief="flat", padx=8).pack(side="left", padx=4)
+        tk.Button(bottom, text="更新模组", command=self._update_selected_mod, bg=PANEL2, fg=ACCENT, relief="flat", padx=8).pack(side="left", padx=4)
         self._mods_hint = tk.Label(tab, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
 
         if not loader:
             self._show_no_loader(tab)
+        else:
+            # 打开 Mod 管理页就后台查一次更新（有新版会在名字后面标 ↑）
+            self.top.after(400, lambda: self._check_mod_updates(True))
 
     # ------------------------------------------------------------ 导出（仿 PCL2）
     @staticmethod
@@ -5872,25 +6824,292 @@ class VersionSettings:
             names = [n for n in names if q in n.lower()]
         return names
 
+    def _mod_display(self, name):
+        """列表里显示的文字：禁用态加后缀，有更新在末尾加 ↑"""
+        disp = name[:-len(".disabled")] + "（已禁用）" if name.endswith(".jar.disabled") else name
+        if getattr(self, "_mod_updates", {}).get(name):
+            disp += "  ↑"
+        return disp
+
     def _refresh_mods(self):
         if not hasattr(self, "_mod_list"):
             return
         names = self._list_mods()
         self._mod_list.delete(0, "end")
         for n in names:
-            # 直接显示真实文件名：启用是 xxx.jar，禁用是 xxx.jar（已禁用）
-            disp = n[:-len(".disabled")] + "（已禁用）" if n.endswith(".jar.disabled") else n
-            self._mod_list.insert("end", disp)
+            # 直接显示真实文件名：启用是 xxx.jar，禁用是 xxx.jar（已禁用）；有新版多一个 ↑
+            self._mod_list.insert("end", self._mod_display(n))
             if n.endswith(".jar.disabled"):
                 self._mod_list.itemconfig("end", foreground=FG_DIM)
+            elif getattr(self, "_mod_updates", {}).get(n):
+                self._mod_list.itemconfig("end", foreground=ACCENT)
         cnt = len(self._list_mods())
-        self._mods_hint.config(text=f"共 {cnt} 个 Mod  ·  目录：{self._mods_dir()}")
+        n_upd = len(getattr(self, "_mod_updates", {}) or {})
+        tail = f"  ·  {n_upd} 个可更新（点名字后的 ↑ 更新）" if n_upd else ""
+        self._mods_hint.config(text=f"共 {cnt} 个 Mod{tail}  ·  目录：{self._mods_dir()}")
         self._mods_hint.pack(anchor="w", padx=16, pady=(2, 6))
+
+    # ------------------------------------------------------------ 检查/更新
+    def _mod_ver_ctx(self):
+        """当前版本的 (游戏版本号, 加载器)，给 Modrinth 筛版本用"""
+        vj = self._version_json() or {}
+        try:
+            vj = install.resolve_inherited(vj)
+        except Exception:  # noqa: BLE001
+            pass
+        return moddeps.mc_version_of(vj, self.vid), (getattr(self, "_mods_loader", "") or "")
+
+    def _check_mod_updates(self, silent=True):
+        """后台查每个 Mod 在 Modrinth 上有没有新版本，有的就在列表里标 ↑"""
+        if getattr(self, "_upd_checking", False):
+            return
+        d = self._mods_dir()
+        try:
+            jars = sorted(p for p in d.iterdir() if p.suffix.lower() == ".jar")
+        except OSError:
+            jars = []
+        if not jars:
+            return
+        self._upd_checking = True
+        mcver, loader = self._mod_ver_ctx()
+        api_key = self.app.cfg.get("curseforgeKey", "")
+        cache = getattr(self, "_upd_cache", None)
+        if not cache:
+            cache = moddeps.load_project_cache()   # 跨次启动复用，命中就不发搜索请求
+            self._upd_cache = cache
+        if not silent:
+            self._mods_hint.config(text=f"正在检查 {len(jars)} 个 Mod 的更新…")
+            self._mods_hint.pack(anchor="w", padx=16, pady=(2, 6))
+
+        def one(jar):
+            try:
+                info = moddeps.check_update(jar, loader, mcver, cache, api_key=api_key)
+            except Exception:  # noqa: BLE001
+                return None
+            return (jar.name, info) if info else None
+
+        def work():
+            found = {}
+            started = time.time()
+            try:
+                workers = max(12, min(24, len(jars)))   # 网络等待为主，多开几条并发
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    for res in ex.map(one, jars):
+                        if res:
+                            found[res[0]] = res[1]
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                logging.getLogger("mcl.ui").info(
+                    "模组更新检查：%d 个 Mod，用时 %.1fs，%d 个可更新",
+                    len(jars), time.time() - started, len(found))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                moddeps.save_project_cache(cache)
+            except Exception:  # noqa: BLE001
+                pass
+
+            def done():
+                self._mod_updates = found
+                self._upd_checking = False
+                try:
+                    self._refresh_mods()
+                except Exception:  # noqa: BLE001
+                    pass
+                if not silent and not found:
+                    try:
+                        messagebox.showinfo("检查更新", "所有 Mod 都是最新版。",
+                                            parent=self._visible_parent())
+                    except Exception:  # noqa: BLE001
+                        pass
+            try:
+                self.top.after(0, done)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_mod_list_click(self, event):
+        """点中名字后面的 ↑ 就更新这个 Mod（点其它位置只是普通选中）"""
+        try:
+            idx = self._mod_list.nearest(event.y)
+            bbox = self._mod_list.bbox(idx)
+        except Exception:  # noqa: BLE001
+            return
+        if not bbox:
+            return
+        names = self._list_mods()
+        if not (0 <= idx < len(names)):
+            return
+        name = names[idx]
+        info = getattr(self, "_mod_updates", {}).get(name)
+        if not info:
+            return
+        x, y, w, h = bbox
+        try:
+            tw = tkfont.Font(font=self._mod_list.cget("font")).measure(self._mod_display(name))
+        except Exception:  # noqa: BLE001
+            tw = w
+        if event.x >= x + tw - 10:  # 落在末尾箭头附近
+            self._update_mod(name, info)
+
+    def _update_mod(self, name, info=None):
+        """把选中的 Mod 更新到 Modrinth 上最新的兼容版本"""
+        info = info or (getattr(self, "_mod_updates", {}) or {}).get(name)
+        if not info:
+            return
+        d = self._mods_dir()
+        title = info.get("title") or name
+        wait = tk.Toplevel(self.top)
+        wait.title("Mod 更新")
+        wait.configure(bg=BG)
+        wait.transient(self.top)
+        tk.Label(wait, text=f"正在更新「{title}」\n{info.get('current', '?')} → {info.get('latest', '?')}",
+                 font=(FONT, 10), fg=FG, bg=BG, justify="left").pack(padx=26, pady=20)
+
+        def work():
+            err = None
+            try:
+                fname = net.sanitize_filename(info.get("filename") or (Path(name).stem + ".jar"))
+                tmp = d / (".mcl_upd_" + fname)
+                net.download(info["url"], tmp, sha1=info.get("sha1"))
+                dest = d / fname
+                if dest.exists():
+                    dest.unlink()
+                tmp.replace(dest)
+                old = d / name
+                if old.exists() and old.name != dest.name:
+                    old.unlink()
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+
+            def done():
+                try:
+                    wait.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+                if err:
+                    messagebox.showerror("更新失败", f"{title}\n{err}", parent=self._visible_parent())
+                    return
+                self._mod_updates.pop(name, None)
+                self._refresh_mods()
+                messagebox.showinfo("更新完成",
+                                    f"{title}\n{info.get('current', '?')} → {info.get('latest', '?')}",
+                                    parent=self._visible_parent())
+            try:
+                self.top.after(0, done)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_selected_mod(self):
+        """选中一个 Mod → 点「更新模组」更新这一个（缓存里没有就现场查一次）。"""
+        sel = [n for n in self._selected_mods() if n]
+        if len(sel) != 1:
+            messagebox.showinfo("更新模组", "先在列表里选中一个 Mod（一次一个）",
+                                parent=self._visible_parent())
+            return
+        name = sel[0]
+        info = getattr(self, "_mod_updates", {}).get(name)
+        if info:
+            self._update_mod(name, info)
+            return
+        # 缓存里没有：现场查这个 Mod 有没有新版本
+        mcver, loader = self._mod_ver_ctx()
+        api_key = self.app.cfg.get("curseforgeKey", "")
+        jar = self._mods_dir() / name
+        wait = tk.Toplevel(self.top)
+        wait.title("更新模组")
+        wait.configure(bg=BG)
+        wait.transient(self.top)
+        tk.Label(wait, text="正在检查这个 Mod 的新版本…", font=(FONT, 10), fg=FG, bg=BG).pack(padx=26, pady=20)
+
+        def work():
+            try:
+                info = moddeps.check_update(jar, loader, mcver, getattr(self, "_upd_cache", {}),
+                                            api_key=api_key)
+            except Exception:  # noqa: BLE001
+                info = None
+
+            def done():
+                try:
+                    wait.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+                if not info:
+                    messagebox.showinfo("更新模组", "这个 Mod 已是最新版，或没查到可更新的版本。",
+                                        parent=self._visible_parent())
+                    return
+                self._mod_updates[name] = info
+                self._update_mod(name, info)
+            try:
+                self.top.after(0, done)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _selected_mods(self):
         sel = list(self._mod_list.curselection())
         names = self._list_mods()
         return [names[i] for i in sel if 0 <= i < len(names)]
+
+    def _mod_info(self):
+        """选中一个 Mod → 查出它在 Modrinth 的项目 → 直接打开下载（详情）页"""
+        sel = [n for n in self._selected_mods() if n]
+        if len(sel) != 1:
+            messagebox.showinfo("模组信息", "先在列表里选中一个 Mod（一次一个）",
+                                parent=self._visible_parent())
+            return
+        name = sel[0]
+        jar = self._mods_dir() / name
+        try:
+            meta = moddeps.read_meta(str(jar))
+        except Exception:  # noqa: BLE001
+            meta = {}
+        vj = self._version_json() or {}
+        try:
+            vj = install.resolve_inherited(vj)
+        except Exception:  # noqa: BLE001
+            pass
+        mcver = moddeps.mc_version_of(vj, self.vid)
+        loader = getattr(self, "_mods_loader", "") or ""
+        api_key = self.app.cfg.get("curseforgeKey", "")
+        title = meta.get("name") or meta.get("id") or name
+        wait = tk.Toplevel(self.top)
+        wait.title("模组信息")
+        wait.configure(bg=BG)
+        wait.transient(self.top)
+        tk.Label(wait, text=f"正在查找「{title}」的下载页…", font=(FONT, 10), fg=FG, bg=BG).pack(padx=26, pady=20)
+
+        def done(hit):
+            try:
+                wait.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            if not hit:
+                messagebox.showinfo(
+                    "模组信息",
+                    f"没在 Modrinth 或 CurseForge 上找到这个 Mod 的下载页：\n{name}\n\n"
+                    "它可能只发布在其他平台，或者这个 jar 不是公开发布的版本。",
+                    parent=self._visible_parent())
+                return
+            ContentDetail(self._visible_parent(), self.app, "mod", hit)
+
+        def work():
+            hit = None
+            try:
+                hit = moddeps.find_project(meta, loader, mcver, name, api_key)
+            except Exception:  # noqa: BLE001
+                hit = None
+            try:
+                self.top.after(0, lambda: done(hit))
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _install_from_file(self):
         f = filedialog.askopenfilename(parent=self.top, title="选择 Mod 文件（.jar）",
@@ -6012,65 +7231,112 @@ class ContentDetail:
             self.top.geometry("920x660")
         self.top.minsize(820, 560)
         self.top.configure(bg=BG)
-        self._loading = tk.Label(self.top, text="正在加载详情…", font=(FONT, 11), fg=FG_DIM, bg=BG)
+        self._stack = tk.Frame(self.top, bg=BG)
+        self._stack.pack(fill="both", expand=True)
+        self._view_stack = []
+        self._wheel_canvas = None
+        self.top.bind("<MouseWheel>", self._wheel_any)
+        # 再把滚轮挂到全局：Windows 下焦点不在详情窗口时，事件会跑到主窗口去
+        try:
+            _DETAIL_WINDOWS.append(self)
+            self.top.bind("<Destroy>", self._on_self_destroy, add="+")
+            if not getattr(self.app, "_detail_wheel_hooked", False):
+                self.top.bind_all("<MouseWheel>", _detail_wheel_global, add="+")
+                self.app._detail_wheel_hooked = True
+        except Exception:  # noqa: BLE001
+            pass
+        self._loading = tk.Label(self._stack, text="正在加载详情…", font=(FONT, 11), fg=FG_DIM, bg=BG)
         self._loading.pack(pady=40)
+        self._results = {}
+        self._groups = []
+        self._expanded = set()
+        self._drop = False
+        self._old_floor = 0
+        self._fold_old = False
+        self._rendered = False
+        self._deps_applied = False
+        self._versions_failed = False
+        self._polls = 0
         threading.Thread(target=self._load, daemon=True).start()
+        self.top.after(80, self._poll_load)   # 轮询放在主线程，别从子线程碰 Tk
 
     # ---------------------------------------------------------- 加载
     def _load(self):
-        # 详情/版本/前置 三路并行请求，避免串行排队造成长时间"加载中"
-        results = {}
+        # 详情/版本/前置 并行拉，命中缓存就直接用
+        results = self._results
+        ck = (self.source, str(self.pid))
+        cached = _DETAIL_CACHE.get(ck) or {}
+        for k in ("detail", "versions"):
+            if k in cached:
+                results[k] = ("ok", cached[k])
 
         def fetch(kind, fn):
             try:
-                results[kind] = ("ok", fn())
+                val = fn()
+                results[kind] = ("ok", val)
+                if kind in ("detail", "versions"):
+                    with _DETAIL_LOCK:
+                        _DETAIL_CACHE.setdefault(ck, {})[kind] = val
             except Exception as e:  # noqa: BLE001
                 results[kind] = ("err", str(e))
 
-        threads = []
         if self.source == "curseforge":
             api_key = self.app.cfg.get("curseforgeKey", "")
             if not api_key and self.hit.get("cfw"):
                 # 旧 CFWidget 结果：由 CFWidget 提供详情与版本直链
-                for kind, fn in (("detail", lambda: content.cfwidget_project(self.hit.get("slug", ""))),
-                                 ("versions", lambda: content.cfwidget_project(self.hit.get("slug", "")).get("cfw_versions", []) or [])):
-                    t = threading.Thread(target=fetch, args=(kind, fn), daemon=True)
-                    t.start()
-                    threads.append(t)
+                jobs = [("detail", lambda: content.cfwidget_project(self.hit.get("slug", ""))),
+                        ("versions", lambda: content.cfwidget_project(self.hit.get("slug", "")).get("cfw_versions", []) or [])]
                 results["deps"] = ("ok", [])
             else:
                 # 有密钥走官方 API，无密钥走镜像（curseforge_project_* 内部自动选择通道）
-                for kind, fn in (("detail", lambda: content.curseforge_project_detail(api_key, self.pid)),
-                                 ("versions", lambda: content.curseforge_project_versions(api_key, self.pid))):
-                    t = threading.Thread(target=fetch, args=(kind, fn), daemon=True)
-                    t.start()
-                    threads.append(t)
+                jobs = [("detail", lambda: content.curseforge_project_detail(api_key, self.pid)),
+                        ("versions", lambda: content.curseforge_project_versions(api_key, self.pid))]
                 results["deps"] = ("ok", [])
         else:
-            for kind, fn in (("detail", lambda: content.modrinth_project_detail(self.pid)),
-                             ("versions", lambda: content.modrinth_project_versions(self.pid)),
-                             ("deps", lambda: content.modrinth_project_dependencies(self.pid))):
-                t = threading.Thread(target=fetch, args=(kind, fn), daemon=True)
-                t.start()
-                threads.append(t)
-        self._join_load(threads, results)
+            jobs = [("detail", lambda: content.modrinth_project_detail(self.pid)),
+                    ("versions", lambda: content.modrinth_project_versions(self.pid)),
+                    ("deps", lambda: content.modrinth_project_dependencies(self.pid))]
+        for kind, fn in jobs:
+            if kind in results:
+                continue
+            threading.Thread(target=fetch, args=(kind, fn), daemon=True).start()
 
-    def _join_load(self, threads, results):
-        alive = [t for t in threads if t.is_alive()]
-        if alive:
-            self.top.after(100, lambda: self._join_load(alive, results))
-            return
-        for kind in ("detail", "versions", "deps"):
-            st, val = results.get(kind, ("err", "无数据"))
-            if st == "err":
-                self.top.after(0, lambda: self._load_fail(str(val)))
+    def _poll_load(self):
+        """主线程轮询：详情+版本一到就先画，前置晚到只补那一块。"""
+        try:
+            if not self.top.winfo_exists():
                 return
-        detail, versions, deps = results["detail"][1], results["versions"][1], results["deps"][1]
-        self.top.after(0, lambda: self._render(detail, versions, deps))
+        except Exception:  # noqa: BLE001
+            return
+        self._polls += 1
+        r = self._results
+        d, v, pt = r.get("detail"), r.get("versions"), r.get("deps")
+        if d and d[0] == "err":
+            self._load_fail(str(d[1]))
+            return
+        # 版本/前置拉取失败不整页打挂：按空列表降级，列表区给出可重试提示
+        self._versions_failed = bool(v and v[0] == "err")
+        # 必须等详情和版本都到位再首绘：版本晚到时不能用空列表先占住 _rendered，
+        # 否则后续版本结果不会再补绘，列表就一直是 0 个文件。
+        if not self._rendered and d and v:
+            deps = pt[1] if (pt and pt[0] == "ok") else []
+            self._render(d[1], v[1] if (v and v[0] == "ok") else [], deps)
+        elif self._rendered and pt is not None and not self._deps_applied:
+            self._deps_applied = True
+            self._update_deps(pt[1] if pt[0] == "ok" else [])
+        all_done = bool(d and v and pt)
+        if not all_done and self._polls < 750:      # 最多等 60 秒
+            try:
+                self.top.after(80, self._poll_load)
+            except Exception:  # noqa: BLE001
+                pass
+        elif not self._rendered:
+            self._load_fail("无数据")
 
     def _load_fail(self, err):
-        self._loading.destroy()
-        tk.Label(self.top, text=f"详情加载失败：{err}", font=(FONT, 11), fg=ERR, bg=BG).pack(pady=40)
+        for w in self._stack.winfo_children():
+            w.destroy()
+        tk.Label(self._stack, text=f"详情加载失败：{err}", font=(FONT, 11), fg=ERR, bg=BG).pack(pady=40)
 
     # ---------------------------------------------------------- 渲染
     def _load_shot(self, url, label):
@@ -6121,41 +7387,123 @@ class ContentDetail:
             parts.append(0)
         return tuple(parts[:3])
 
-    def _render(self, detail, versions, deps=None):
-        self._loading.destroy()
-        self.detail = detail
-        self.versions = versions
-        self.deps = deps or []
-        body = tk.Frame(self.top, bg=BG)
-        body.pack(fill="both", expand=True, padx=14, pady=(12, 8))
+# ---------------------------------------------------------- 详情页：上面信息 + 下面可拖动的版本列表
+    def _ensure_styles(self):
+        try:
+            ttk.Style().configure("Gv.TButton", width=0, padding=(10, 3))
+            ttk.Style().configure("Ver.Vertical.TScrollbar", width=14, arrowsize=12)
+        except Exception:  # noqa: BLE001
+            pass
 
-        # 标题 + 来源 + 项目图标（CurseForge 走镜像也带 logo，别让它显示成空白）
-        head = tk.Frame(body, bg=BG)
+    def _new_view(self):
+        for w in self._stack.winfo_children():
+            w.destroy()
+        view = tk.Frame(self._stack, bg=BG)
+        view.pack(fill="both", expand=True)
+        return view
+
+    def _on_self_destroy(self, e):
+        """详情窗口关掉：从滚轮分发表里摘掉，避免残留"""
+        try:
+            if e.widget is not self.top:
+                return
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            if self in _DETAIL_WINDOWS:
+                _DETAIL_WINDOWS.remove(self)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _wheel_any(self, e):
+        """滚轮滚版本列表：一格约 3 行，指针在窗口任意位置都生效"""
+        cv = getattr(self, "_list_canvas", None)
+        try:
+            if cv is None or not cv.winfo_exists():
+                return None
+            try:
+                d = int(e.delta)
+            except (TypeError, ValueError):
+                d = 0
+            if d == 0:
+                return None
+            step = int(-d / 40)                     # 120 → 3 个单位
+            if step == 0:
+                step = -1 if d > 0 else 1
+            step = max(-12, min(12, step))
+            cv.yview_scroll(step, "units")
+        except Exception:  # noqa: BLE001
+            return None
+        return "break"
+
+    def _bind_row_click(self, widget, cb):
+        """整行可点：按钮、输入框不接管"""
+        try:
+            if isinstance(widget, (tk.Button, ttk.Button, ttk.Combobox, tk.Entry, tk.Text)):
+                return
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", lambda e: cb())
+        except Exception:  # noqa: BLE001
+            pass
+        for ch in widget.winfo_children():
+            self._bind_row_click(ch, cb)
+
+    def _render(self, detail, versions, deps=None):
+        self.detail = detail or {}
+        self.versions = versions or []
+        self.deps = deps or []
+        self._filter = "全部"
+        self._expanded = set()
+        self._shown = 60
+        self._rendered = True
+        self._deps_applied = bool(self.deps)
+        self._compute_groups()
+        self._ensure_styles()
+        self._draw_project()
+
+    def _update_deps(self, deps):
+        """前置资源晚到：重新铺一遍列表，让每个版本长条里都能带上自己那份前置"""
+        self.deps = deps or []
+        self._deps_applied = True
+        try:
+            self._render_rows()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ---------------------------------------------------------- 主页面
+    def _draw_project(self):
+        d = self.detail or {}
+        view = self._new_view()
+        pad = 14
+
+        top = tk.Frame(view, bg=BG)
+        top.pack(fill="x", padx=pad, pady=(4, 0))
+
+        head = tk.Frame(top, bg=BG)
         head.pack(fill="x")
-        ic = detail.get("icon_url") or self.hit.get("icon_url", "")
+        ic = d.get("icon_url") or self.hit.get("icon_url", "")
         if ic:
             icon = tk.Label(head, text="", bg=BG, width=3, height=2)
             icon.pack(side="left", padx=(0, 8))
             try:
-                self.app._load_card_icon(ic, icon, (detail.get("title") or "?")[:1].upper())
+                self.app._load_card_icon(ic, icon, (d.get("title") or "?")[:1].upper())
             except Exception:  # noqa: BLE001
                 pass
-        tk.Label(head, text=detail.get("title", self.hit.get("title", "")),
+        tk.Label(head, text=d.get("title", self.hit.get("title", "")),
                  font=("Segoe UI", 15, "bold"), fg=FG, bg=BG).pack(side="left")
         tk.Label(head, text="CurseForge" if self.source == "curseforge" else "Modrinth",
                  font=(FONT, 9), fg=ACCENT, bg=BG).pack(side="left", padx=(10, 0), pady=(4, 0))
 
-        # 按钮行
-        btns = tk.Frame(body, bg=BG)
-        btns.pack(fill="x", pady=(8, 0))
-        slug = detail.get("slug") or str(self.hit.get("project_id", ""))
-        ttl = detail.get("title") or self.hit.get("title", "")
+        btns = tk.Frame(top, bg=BG)
+        btns.pack(fill="x", pady=(6, 0))
+        slug = d.get("slug") or str(self.hit.get("project_id", ""))
+        ttl = d.get("title") or self.hit.get("title", "")
         if self.source == "curseforge":
-            cf_url = detail.get("url") or f"https://www.curseforge.com/minecraft/mc-mods/{slug}"
+            cf_url = d.get("url") or f"https://www.curseforge.com/minecraft/mc-mods/{slug}"
             ttk.Button(btns, text="转到 CurseForge",
                        command=lambda: (os.startfile(cf_url) if cf_url else None)).pack(side="left", padx=(0, 8))
         else:
-            ptype = detail.get("project_type") or self.hit.get("project_type", "mod")
+            ptype = d.get("project_type") or self.hit.get("project_type", "mod")
             mr_url = f"https://modrinth.com/{ptype}/{slug}" if slug else ""
             ttk.Button(btns, text="转到 Modrinth",
                        command=lambda: (os.startfile(mr_url) if mr_url else None)).pack(side="left", padx=(0, 8))
@@ -6163,246 +7511,466 @@ class ContentDetail:
                    command=lambda: os.startfile("https://www.mcmod.cn/?key=" + _urllib_quote(ttl))).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="复制名称", command=lambda: self._copy_name(ttl)).pack(side="left")
 
-        # 信息行
-        info = tk.Frame(body, bg=BG)
-        info.pack(fill="x", pady=(8, 0))
-        loaders = detail.get("loaders") or []
-        gvs = [g for g in (detail.get("game_versions") or []) if self._is_gv(g)]
-        if loaders:
-            lab = " / ".join(content.LOADER_LABELS.get(l.lower(), l) for l in loaders if l.lower() in content.LOADER_LABELS) or " / ".join(loaders)
-        else:
-            lab = "全部加载器"
-        gv_range = ""
-        raw_gvs = [str(g) for g in (detail.get("game_versions") or []) if str(g).strip()]
-        if raw_gvs:
-            try:
-                mc_min, mc_max = self.app._mc_gv_bounds()
-            except Exception:  # noqa: BLE001
-                mc_min, mc_max = None, None
-            gv_range = " " + gv_span_text(raw_gvs, mc_min, mc_max)  # PCL 风格：全版本 / 1.20.1 ~ / ~ 26.3 / 1.20.1 ~ 26.3
-        tk.Label(info, text=f"{lab}{gv_range}  ·  ↓{human_num(detail.get('downloads', 0))}  ·  更新: {detail.get('date', '')}",
+        info = tk.Frame(top, bg=BG)
+        info.pack(fill="x", pady=(6, 0))
+        loaders = d.get("loaders") or []
+        raw_gvs = [str(g) for g in (d.get("game_versions") or []) if str(g).strip()]
+        try:
+            mc_min, mc_max = self.app._mc_gv_bounds()
+            gv_idx = self.app._gv_index()
+        except Exception:  # noqa: BLE001
+            mc_min, mc_max, gv_idx = None, None, {}
+        head_txt = meta_head(loaders, raw_gvs, mc_min, mc_max, gv_idx) or "全部加载器"
+        tk.Label(info, text=f"{head_txt}  ·  ↓{human_num(d.get('downloads', 0))}  ·  更新: {d.get('date', '')}",
                  font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
 
-        # 描述（保存引用，窗口缩放时自动重排）
-        desc = (detail.get("description") or "").strip()
+        desc = (d.get("description") or "").strip()
         if desc:
-            self._desc_label = tk.Label(body, text=desc, font=(FONT, 9), fg=FG, bg=BG, justify="left",
-                                        wraplength=860, anchor="w")
-            self._desc_label.pack(fill="x", pady=(10, 4))
-        body.bind("<Configure>", self._on_body_resize)
+            if len(desc) > 400:
+                desc = desc[:400] + "…"
+            tk.Label(top, text=desc, font=(FONT, 9), fg=FG, bg=BG, justify="left",
+                     wraplength=860, anchor="w").pack(fill="x", pady=(8, 2))
 
-        # 项目截图（PCL2 详情页同款；点开用浏览器看原图）
-        shots = [u for u in (detail.get("screenshots") or []) if u]
+        shots = [u for u in (d.get("screenshots") or []) if u]
         if shots:
-            shotf = tk.Frame(body, bg=BG)
-            shotf.pack(fill="x", pady=(4, 2))
-            for u in shots[:4]:
-                lb = tk.Label(shotf, text="", bg=PANEL2, width=22, height=8, cursor="hand2")
+            shotf = tk.Frame(top, bg=BG)
+            shotf.pack(fill="x", pady=(2, 0))
+            for u in shots[:3]:
+                lb = tk.Label(shotf, text="", bg=PANEL2, width=18, height=7, cursor="hand2")
                 lb.pack(side="left", padx=(0, 8))
                 lb.bind("<Button-1>", lambda e, uu=u: (os.startfile(uu) if uu else None))
                 self._load_shot(u, lb)
 
-        # 前置模组（必装依赖），按加载器分组显示，点击跳转对应详情页
-        if self.source != "curseforge" and deps:
-            depf = tk.Frame(body, bg=BG)
-            depf.pack(fill="x", pady=(2, 2))
-            tk.Label(depf, text="前置模组（必装）:", font=(FONT, 9, "bold"), fg=WARN, bg=BG).pack(side="left")
-            for d in deps:
-                dtitle = d.get("title") or "（标题获取失败）"
-                dloaders = [content.LOADER_LABELS.get(str(l).lower(), str(l)) for l in (d.get("loaders") or [])]
-                dlabel = ("[" + " / ".join(dloaders) + "] ") if dloaders else ""
-                lb = tk.Label(depf, text=dlabel + dtitle, font=(FONT, 9), fg=ACCENT, bg=BG, cursor="hand2")
-                lb.pack(side="left", padx=(8, 0))
-                lb.bind("<Button-1>",
-                        lambda e, pid=d.get("project_id", ""), ttl=dtitle: self._open_dep(pid, ttl))
+        # 前置资源不再放在页面上方，改成展开某个版本长条时显示该版本自己的前置
+        self._deps_box = None
 
-        # 版本过滤行：全部游戏版本都列出来，超出宽度用横向滚动条（滚动条放在按钮上方）
-        extra_gv = [str(g) for g in (self.hit.get("versions") or [])] + \
-                   [str(g) for g in (detail.get("game_versions") or [])]
-        all_norm = sorted(
-            {self._norm_gv(g) for v in versions for g in v.get("game_versions", []) if self._is_gv(g)} |
-            {self._norm_gv(g) for g in extra_gv if self._is_gv(g)},
-            key=self._gv_sort_key, reverse=True)
-        vf_box = tk.Frame(body, bg=BG)
-        vf_box.pack(fill="x", pady=(10, 2))
-        self._flt_var = tk.StringVar(value="全部")
-        self._vflt_canvas = tk.Canvas(vf_box, bg=BG, highlightthickness=0, height=40)
-        try:
-            ttk.Style().configure("Gv.Horizontal.TScrollbar", troughcolor=PANEL, background=PANEL2,
-                                  bordercolor=BG, darkcolor=PANEL2, lightcolor=PANEL2,
-                                  arrowcolor=FG_DIM, arrowsize=12)
-        except Exception:  # noqa: BLE001
-            pass
-        self._vflt_bar = ttk.Scrollbar(vf_box, orient="horizontal", style="Gv.Horizontal.TScrollbar",
-                                      command=self._vflt_canvas.xview)
-        self._vflt_canvas.configure(xscrollcommand=self._vflt_bar.set)
-        self._vflt_bar.pack(side="top", fill="x")
-        self._vflt_canvas.pack(side="top", fill="x")
-        filt = tk.Frame(self._vflt_canvas, bg=BG)
-        self._vflt_canvas.create_window((0, 0), window=filt, anchor="nw")
+        # 游戏版本按钮在最上面：一排横向排开，装不下才出现横向滚动条
+        chips_wrap = tk.Frame(top, bg=BG)
+        chips_wrap.pack(fill="x", pady=(8, 2))
+        self._chips_canvas = tk.Canvas(chips_wrap, bg=BG, highlightthickness=0, height=34)
+        self._chips_canvas.pack(fill="x")
+        self._chips_box = tk.Frame(self._chips_canvas, bg=BG)
+        self._chips_canvas.create_window((0, 0), window=self._chips_box, anchor="nw")
+        self._chips_sb = ttk.Scrollbar(chips_wrap, orient="horizontal",
+                                       command=self._chips_canvas.xview)
+        self._chips_canvas.configure(xscrollcommand=self._chips_sb.set)
+        self._chips_box.bind("<Configure>", self._chips_refresh_scroll)
+        self._chips_canvas.bind("<Configure>", self._chips_refresh_scroll)
+        self._chips_canvas.bind("<MouseWheel>", self._chips_wheel)
+        self._chips_box.bind("<MouseWheel>", self._chips_wheel)
+        self._render_chips()
 
-        def _sync_vflt_bar(_e=None):
-            """一排按钮放得下就把滚动条藏起来，放不下才显示（版本少的项目不该留一条空滑轨）"""
-            try:
-                need = filt.winfo_reqwidth() > self._vflt_canvas.winfo_width() + 2
-                shown = bool(self._vflt_bar.winfo_ismapped())
-            except Exception:  # noqa: BLE001
-                return
-            if need and not shown:
-                self._vflt_bar.pack(side="top", fill="x", before=self._vflt_canvas)
-            elif (not need) and shown:
-                self._vflt_bar.pack_forget()
-
-        def _on_filt_conf(_e=None):
-            self._vflt_canvas.configure(scrollregion=self._vflt_canvas.bbox("all"))
-            _sync_vflt_bar()
-
-        filt.bind("<Configure>", _on_filt_conf)
-        self._vflt_canvas.bind("<Configure>", _sync_vflt_bar)
-
-        def _vflt_wheel(e):
-            # 鼠标滚轮在版本行上直接横向滚动；Shift+滚轮同理
-            self._vflt_canvas.xview_scroll(-1 if e.delta > 0 else 1, "units")
-
-        def _vflt_drag_start(e):
-            self._vflt_canvas.scan_mark(e.x, e.y)
-
-        def _vflt_drag_move(e):
-            self._vflt_canvas.scan_dragto(e.x, e.y, gain=1)
-
-        self._vflt_canvas.bind("<Shift-MouseWheel>", _vflt_wheel)
-        self._vflt_canvas.bind("<MouseWheel>", _vflt_wheel)
-        self._vflt_canvas.bind("<Button-1>", _vflt_drag_start)
-        self._vflt_canvas.bind("<B1-Motion>", _vflt_drag_move)
-        # 版本按钮专用样式：width=0 让按钮按文字自然宽度（便宜省地方，十几个版本一屏就能排下）
-        try:
-            ttk.Style().configure("Gv.TButton", width=0, padding=(10, 3))
-        except Exception:  # noqa: BLE001
-            pass
-        ttk.Button(filt, text="全部", style="Gv.TButton",
-                   command=lambda: self._set_filter("全部")).pack(side="left", padx=(0, 4))
-        for g in all_norm:
-            btn = ttk.Button(filt, text=g, style="Gv.TButton",
-                             command=lambda gg=g: self._set_filter(gg))
-            btn.pack(side="left", padx=3)
-            btn.bind("<MouseWheel>", _vflt_wheel)
-            btn.bind("<Shift-MouseWheel>", _vflt_wheel)
-
-        # 版本列表
-        lst = tk.Frame(body, bg=BG)
-        lst.pack(fill="both", expand=True, pady=(4, 0))
-        self._canvas = tk.Canvas(lst, bg=BG, highlightthickness=0)
-        sb = ttk.Scrollbar(lst, orient="vertical", command=self._canvas.yview)
-        self._inner = tk.Frame(self._canvas, bg=BG)
-        self._canvas.configure(yscrollcommand=sb.set)
-        self._canvas.pack(side="left", fill="both", expand=True)
+        # 版本列表：固定占满剩余高度，右边是可以直接拖的滚动条
+        lst = tk.Frame(view, bg=BG)
+        lst.pack(fill="both", expand=True, padx=pad, pady=(6, 8))
+        bar = tk.Frame(lst, bg=BG)
+        bar.pack(fill="x")
+        self._count_var = tk.StringVar(value="")
+        tk.Label(bar, textvariable=self._count_var, font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        body = tk.Frame(lst, bg=BG)
+        body.pack(fill="both", expand=True, pady=(4, 0))
+        self._list_canvas = tk.Canvas(body, bg=BG, highlightthickness=0, yscrollincrement=22)
+        sb = ttk.Scrollbar(body, orient="vertical", command=self._list_canvas.yview)
+        self._list_box = tk.Frame(self._list_canvas, bg=BG)
+        self._list_canvas.configure(yscrollcommand=sb.set)
+        self._list_canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        win_id = self._canvas.create_window((0, 0), window=self._inner, anchor="nw")
-        self._inner.bind("<Configure>", lambda e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
-        self._canvas.bind("<Configure>", lambda e: self._canvas.itemconfigure(win_id, width=e.width))
-
-        # 分页条
-        pbar = tk.Frame(body, bg=BG)
-        pbar.pack(fill="x", pady=(4, 0))
-        self._pinfo = tk.StringVar(value="")
-        tk.Label(pbar, textvariable=self._pinfo, font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
-        pr = tk.Frame(pbar, bg=BG)
-        pr.pack(side="right")
-        self._pprev = ttk.Button(pr, text="◀ 上一页", width=8, command=lambda: self._page(-1))
-        self._pprev.pack(side="left", padx=(0, 6))
-        self._pcur = tk.Label(pr, text="1 / 1", font=(FONT, 9), fg=FG, bg=BG)
-        self._pcur.pack(side="left", padx=4)
-        self._pnext = ttk.Button(pr, text="下一页 ▶", width=8, command=lambda: self._page(1))
-        self._pnext.pack(side="left", padx=(6, 0))
+        win = self._list_canvas.create_window((0, 0), window=self._list_box, anchor="nw")
+        self._list_box.bind("<Configure>",
+                            lambda e: self._list_canvas.configure(scrollregion=self._list_canvas.bbox("all")))
+        self._list_canvas.bind("<Configure>",
+                               lambda e: self._list_canvas.itemconfigure(win, width=e.width))
 
         self._render_rows()
 
-    def _open_dep(self, pid, ttl):
-        """点击前置模组 → 打开该模组的详情窗口。"""
+    def _flow_buttons(self, parent, items, active, on_click):
+        rowf = tk.Frame(parent, bg=BG)
+        rowf.pack(fill="x")
+        used = 0
+        for g in items:
+            width = 34 + len(str(g)) * 10
+            if used and used + width > 760:
+                rowf = tk.Frame(parent, bg=BG)
+                rowf.pack(fill="x", pady=(4, 0))
+                used = 0
+            is_on = (g == active)
+            b = tk.Button(rowf, text=str(g), font=(FONT, 9),
+                          bg=ACCENT if is_on else PANEL2,
+                          fg="#ffffff" if is_on else FG,
+                          activebackground=ACCENT_DARK if is_on else PANEL2,
+                          activeforeground="#ffffff" if is_on else FG,
+                          relief="flat", bd=0, padx=10, pady=4, cursor="hand2",
+                          command=lambda gg=g: on_click(gg))
+            b.pack(side="left", padx=(0, 6), pady=1)
+            used += width
+
+# ---------------------------------------------------------- 游戏版本分组（照 PCL2 的做法）
+    def _compute_groups(self):
+        """分组：老版本一律折成「远古版」；条目还是太多就退成大版本（1.20）。"""
+        for drop, floor in ((False, 12), (True, 12), (True, 20)):
+            names = self._group_names(drop, floor)
+            if len(names) <= 16:
+                self._drop, self._old_floor = drop, floor
+                self._fold_old = bool(floor)
+                self._groups = names
+                return names
+        self._drop, self._old_floor, self._fold_old = True, 20, True
+        self._groups = self._group_names(True, 20)
+        return self._groups
+
+    def _group_names(self, drop, floor):
+        s = {self._group_name(g, drop, floor) for v in self.versions
+             for g in (v.get("game_versions") or []) if self._is_gv(g)}
+        s.discard("")
+        return sorted(s, key=gv_sort_key, reverse=True)
+
+    def _group_name(self, g, drop, floor):
+        s = str(g).strip()
+        if not s:
+            return "其他"
+        if re.match(r"^\d{2}w\d{2}", s) or "snapshot" in s.lower():
+            return "快照版"
+        m = re.match(r"^(\d+)\.(\d+)", s)
+        if not m:
+            return "其他"
+        major, minor = int(m.group(1)), int(m.group(2))
+        if floor and (major < 1 or (major == 1 and minor < floor)):
+            return "远古版"
+        if drop:
+            return f"{major}.{minor}"
+        return s
+
+    def _versions_in(self, gname):
+        out = []
+        for v in self.versions:
+            gvs = [str(x) for x in (v.get("game_versions") or []) if self._is_gv(x)]
+            if not gvs:
+                if gname == "其他":
+                    out.append(v)
+                continue
+            if any(self._group_name(x, self._drop, self._old_floor) == gname for x in gvs):
+                out.append(v)
+        return out
+
+    def _chips_refresh_scroll(self, _e=None):
+        """一排按钮的宽度没超过可视宽度就不挂滚动条，超了才挂出来。"""
+        try:
+            need = self._chips_box.winfo_reqwidth()
+            have = self._chips_canvas.winfo_width()
+        except Exception:  # noqa: BLE001
+            return
+        if have <= 1:
+            return
+        try:
+            self._chips_canvas.configure(scrollregion=self._chips_canvas.bbox("all"))
+        except Exception:  # noqa: BLE001
+            pass
+        if need <= have:
+            if self._chips_sb.winfo_manager():
+                self._chips_sb.pack_forget()
+            try:
+                self._chips_canvas.xview_moveto(0)
+            except Exception:  # noqa: BLE001
+                pass
+        elif not self._chips_sb.winfo_manager():
+            self._chips_sb.pack(fill="x")
+
+    def _chips_wheel(self, e):
+        """滚轮在版本按钮上就是横向滚（有滚动条时才动）。"""
+        try:
+            if not self._chips_sb.winfo_manager():
+                return
+            self._chips_canvas.xview_scroll(-1 if e.delta > 0 else 1, "units")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _render_chips(self):
+        for w in self._chips_box.winfo_children():
+            w.destroy()
+        if len(self._groups) < 2:
+            self._chips_canvas.after(30, self._chips_refresh_scroll)
+            return
+        for g in ["全部"] + list(self._groups):
+            is_on = (g == self._filter)
+            b = tk.Button(self._chips_box, text=str(g), font=(FONT, 9),
+                          bg=ACCENT if is_on else PANEL2,
+                          fg="#ffffff" if is_on else FG,
+                          activebackground=ACCENT_DARK if is_on else PANEL2,
+                          activeforeground="#ffffff" if is_on else FG,
+                          relief="flat", bd=0, padx=10, pady=4, cursor="hand2",
+                          command=lambda gg=g: self._set_gv(gg))
+            b.pack(side="left", padx=(0, 6), pady=1)
+            b.bind("<MouseWheel>", self._chips_wheel)
+        self._chips_canvas.after(30, self._chips_refresh_scroll)
+
+    def _set_gv(self, g):
+        self._filter = g
+        self._expanded = set()
+        self._render_chips()
+        self._render_rows()
+        try:
+            self._list_canvas.yview_moveto(0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _render_deps(self):
+        if not getattr(self, "_deps_box", None):
+            return                       # 前置已改成在版本长条里显示，这里不再画
+        for w in self._deps_box.winfo_children():
+            w.destroy()
+        deps = self.deps or []
+        if not deps:
+            self._deps_box.pack_forget()   # 没有前置就整块不显示
+            return
+        chips = getattr(self, "_chips_box", None)
+        if chips is not None and chips.winfo_manager():
+            self._deps_box.pack(fill="x", pady=(8, 0), before=chips)   # 始终排在游戏版本按钮上面
+        else:
+            self._deps_box.pack(fill="x", pady=(8, 0))
+        tk.Label(self._deps_box, text="前置资源（必装）", font=(FONT, 10, "bold"), fg=WARN,
+                 bg=BG, anchor="w").pack(fill="x")
+        for dep in deps[:12]:
+            row = tk.Frame(self._deps_box, bg=PANEL, highlightbackground=PANEL2, highlightthickness=1)
+            row.pack(fill="x", pady=2)
+            dtitle = dep.get("title") or "（标题获取失败）"
+            dlabs = [content.LOADER_LABELS.get(str(l).lower(), str(l)) for l in (dep.get("loaders") or [])]
+            tk.Label(row, text=dtitle, font=(FONT, 9), fg=ACCENT, bg=PANEL, anchor="w").pack(
+                side="left", padx=10, pady=5)
+            if dlabs:
+                tk.Label(row, text="[" + " / ".join(dlabs) + "]", font=(FONT, 8), fg=FG_DIM,
+                         bg=PANEL).pack(side="left", padx=(6, 0))
+            ttk.Button(row, text="查看", width=6,
+                       command=lambda pid=dep.get("project_id", ""), ttl2=dtitle: self._open_dep(pid, ttl2)).pack(
+                side="right", padx=8, pady=4)
+            self._bind_row_click(row, lambda pid=dep.get("project_id", ""), ttl2=dtitle: self._open_dep(pid, ttl2))
+
+    # ---------------------------------------------------------- 版本列表（可折叠的长条卡片）
+    def _render_rows(self):
+            for w in self._list_box.winfo_children():
+                w.destroy()
+            groups = list(self._groups) if self._filter == "全部" else [self._filter]
+            groups = [g for g in groups if self._versions_in(g)]
+            try:
+                self._count_var.set(
+                    f"共 {len(self.versions)} 个文件 · {len(self._groups)} 个游戏版本"
+                    + ("" if self._filter == "全部" else f"（{self._filter}）"))
+            except Exception:  # noqa: BLE001
+                pass
+            if not groups:
+                msg = ("版本列表暂时加载失败（网关错误），返回重进即可重试"
+                       if getattr(self, "_versions_failed", False) else "这个游戏版本没有可用文件")
+                tk.Label(self._list_box, text=msg, font=(FONT, 9), fg=FG_DIM,
+                         bg=BG, anchor="w").pack(fill="x", pady=8)
+                return
+            for gname in groups:
+                vers = self._versions_in(gname)
+                if gname == "远古版":
+                    # 远古版也直接铺顶层长条（加载器 + 版本号），不再套「远古版」外层卡片
+                    self._render_old_subs(self._list_box, vers)
+                else:
+                    # 现代版本不再套外层版本卡片，直接按加载器铺长条
+                    self._render_loader_bars(self._list_box, vers, gname)
+
+    # 加载器分组顺序：NeoForge / Forge / Fabric / Quilt / LiteLoader / 原版
+    _LOADER_ORDER = ["neoforge", "forge", "fabric", "quilt", "liteloader", "vanilla"]
+
+    @staticmethod
+    def _gv_desc(gv):
+        """版本号降序用的键：1.17.1 排在 1.17 前面"""
+        try:
+            k = (gv_sort_key(gv) + [0, 0, 0, 0])[:4]
+            return tuple(-int(x) for x in k)
+        except Exception:  # noqa: BLE001
+            return (0,)
+
+    def _bar_sort(self, k):
+        lk = k[0]
+        gv = k[2]
+        order = self._LOADER_ORDER.index(lk) if lk in self._LOADER_ORDER else 99
+        numeric = bool(re.match(r"^\d", str(gv)))
+        return (order, 0 if numeric else 1, self._gv_desc(gv))
+
+    def _render_loader_bars(self, parent, vers, gname):
+            """按「加载器 + 精确游戏版本」铺顶层长条：Fabric 1.17.1 / Fabric 1.17……
+            一个文件支持多个小版本时，每个小版本里都列出来，不丢版本。"""
+            by = {}
+            for v in vers:
+                lk, lab = self._loader_of(v)
+                gvs = [self._norm_gv(x) or str(x) for x in (v.get("game_versions") or [])
+                       if self._is_gv(x)]
+                # 只留属于当前这一段（分组名）的版本，避免同一个文件跑到别的版本段里重复出现
+                keep = [g for g in gvs if self._group_name(g, self._drop, self._old_floor) == gname]
+                gvs = sorted(set(keep), key=gv_sort_key, reverse=True) or [gname]
+                for gv in gvs:
+                    by.setdefault((lk, lab, gv), []).append(v)
+            for (lk, lab, gv) in sorted(by, key=self._bar_sort):
+                files = by[(lk, lab, gv)]
+                key = f"{gname}/{lk}/{gv}"
+                open_ = key in self._expanded
+                bar = tk.Frame(parent, bg=PANEL, highlightbackground=PANEL2, highlightthickness=1)
+                bar.pack(fill="x", pady=3)
+                tk.Label(bar, text=f"{lab} {gv}", font=(FONT, 11, "bold"), fg=FG, bg=PANEL, anchor="w").pack(
+                    side="left", padx=(14, 0), pady=6)
+                tk.Label(bar, text=f"{len(files)} 个文件", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(
+                    side="left", padx=(10, 0))
+                tk.Label(bar, text="▲" if open_ else "▼", font=(FONT, 8), fg=FG_DIM, bg=PANEL).pack(
+                    side="right", padx=(0, 14))
+                self._bind_row_click(bar, lambda k=key: self._toggle_group(k))
+                if not open_:
+                    continue
+                self._render_expanded(parent, files, lab, lk, only=gv)
+
+    def _render_old_subs(self, parent, vers):
+            """远古版直接铺顶层长条：加载器 + 版本号（Forge 1.11.2……），默认收起，点一下展开文件。"""
+            floor = self._old_floor or 12
+            subs = {}
+            for v in vers:
+                lk, lab = self._loader_of(v)
+                names = [self._norm_gv(x) or str(x) for x in (v.get("game_versions") or [])
+                         if self._is_gv(x)]
+                names = [nm for nm in names
+                         if self._group_name(nm, True, floor) == "远古版"]
+                names = sorted(set(names), key=gv_sort_key, reverse=True) or ["其他"]
+                for nm in names:
+                    subs.setdefault((lk, lab, nm), []).append(v)
+            keys = sorted(subs, key=self._bar_sort)
+            for (lk, lab, nm) in keys:
+                files = subs[(lk, lab, nm)]
+                key = f"远古版/{lk}/{nm}"
+                sub_open = key in self._expanded
+                bar = tk.Frame(parent, bg=PANEL, highlightbackground=PANEL2, highlightthickness=1)
+                bar.pack(fill="x", pady=3)
+                tk.Label(bar, text=f"{lab} {nm}", font=(FONT, 11, "bold"), fg=FG, bg=PANEL, anchor="w").pack(
+                    side="left", padx=(14, 0), pady=6)
+                tk.Label(bar, text=f"{len(files)} 个文件", font=(FONT, 9), fg=FG_DIM, bg=PANEL).pack(
+                    side="left", padx=(10, 0))
+                tk.Label(bar, text="▲" if sub_open else "▼", font=(FONT, 8), fg=FG_DIM, bg=PANEL).pack(
+                    side="right", padx=(0, 14))
+                self._bind_row_click(bar, lambda k=key: self._toggle_group(k))
+                if not sub_open:
+                    continue
+                self._render_expanded(parent, files, lab, lk, only=nm)
+
+    # ---------------------------------------------------------- 展开体（前置 + 版本分节）
+    @staticmethod
+    def _mm_of(gv):
+        """取 x.y 主次版本，用来把 1.17 / 1.17.1 的前置归到一起"""
+        m = re.match(r"^(\d+)\.(\d+)", str(gv))
+        return f"{m.group(1)}.{m.group(2)}" if m else str(gv)
+
+    def _deps_for(self, lk, gv):
+        """这个加载器 + 这个游戏版本真正需要的前置（Modrinth 的版本里带 dependency 信息）"""
+        mm = self._mm_of(gv)
+        out = []
+        for d in (self.deps or []):
+            for pair in (d.get("pairs") or []):
+                try:
+                    g, ld = pair[0], str(pair[1]).lower()
+                except Exception:  # noqa: BLE001
+                    continue
+                if ld == lk and (str(g) == str(gv) or self._mm_of(g) == mm):
+                    out.append(d)
+                    break
+        return out
+
+    def _render_expanded(self, parent, files, lab, lk, only=None):
+        """展开一个长条：先给这个版本的前置资源，再列文件（版本已在长条标题上，不再套小标题）。"""
+        box = tk.Frame(parent, bg=PANEL)
+        box.pack(fill="x", padx=(14, 0), pady=(0, 4))
+        gv = only
+        if not gv:
+            gvs = []
+            for v in files:
+                gvs += [self._norm_gv(x) or str(x) for x in (v.get("game_versions") or [])
+                        if self._is_gv(x)]
+            gv = sorted(set(gvs), key=gv_sort_key, reverse=True)[0] if gvs else "其他"
+        self._render_dep_block(box, lk, gv)
+        for v in files:
+            self._render_file_row(box, v)
+
+    def _render_dep_block(self, parent, lk, gv):
+        """PCL2 那样的一小块「前置资源」：图标 + 名字 + 查看；没有前置就整块不画。"""
+        deps = self._deps_for(lk, gv)
+        if not deps:
+            return
+        wrap = tk.Frame(parent, bg=PANEL)
+        wrap.pack(fill="x", pady=(4, 2))
+        tk.Label(wrap, text="前置资源", font=(FONT, 9, "bold"), fg=WARN, bg=PANEL,
+                 anchor="w").pack(fill="x")
+        for dep in deps[:10]:
+            row = tk.Frame(wrap, bg=PANEL2, highlightbackground=PANEL, highlightthickness=1)
+            row.pack(fill="x", pady=1)
+            title = dep.get("title") or "（标题获取失败）"
+            ic = tk.Label(row, text="", bg=PANEL2, width=2, height=1)
+            ic.pack(side="left", padx=(8, 6), pady=4)
+            try:
+                self.app._load_card_icon(dep.get("icon") or "", ic, (title[:1] or "?").upper())
+            except Exception:  # noqa: BLE001
+                ic.configure(text=(title[:1] or "?").upper())
+            tk.Label(row, text=title, font=(FONT, 9), fg=ACCENT, bg=PANEL2, anchor="w").pack(
+                side="left")
+            ttk.Button(row, text="查看", width=6,
+                       command=lambda pid=dep.get("project_id", ""), t=title: self._open_dep(pid, t)).pack(
+                side="right", padx=6, pady=3)
+
+    def _open_dep(self, pid, title=""):
+        """点前置的「查看」：开一个新详情窗口看那个前置项目。"""
         if not pid:
             return
-        ContentDetail(self.top, self.app, self.key,
-                      {"project_id": pid, "title": ttl, "slug": "", "project_type": "mod",
-                       "description": "", "source": "modrinth"})
-
-    def _on_body_resize(self, e):
-        """窗口缩放时让描述文字按新宽度重排。"""
-        lbl = getattr(self, "_desc_label", None)
-        if lbl is None:
-            return
         try:
-            if lbl.winfo_exists():
-                lbl.configure(wraplength=max(400, e.width - 30))
+            ContentDetail(self.top, self.app, self.key,
+                          {"project_id": pid, "title": title or "前置资源", "source": self.source})
         except Exception:  # noqa: BLE001
             pass
+    def _render_file_row(self, parent, v):
+            row = tk.Frame(parent, bg=PANEL2, highlightbackground=BG, highlightthickness=1)
+            row.pack(fill="x", pady=1)
+            bd = badge_widget(row, v.get("channel"), PANEL2)
+            bd.pack(side="left", padx=(8, 8), pady=6)
+            text = tk.Frame(row, bg=PANEL2)
+            text.pack(side="left", fill="both", expand=True, pady=5)
+            vn = v.get("version_number") or v.get("filename", "")
+            tk.Label(text, text=vn, font=(FONT, 10), fg=FG, bg=PANEL2,
+                     anchor="w").pack(fill="x")
+            extra = [v.get("date", "")]
+            if v.get("filename"):
+                extra.append(str(v.get("filename")))
+            if v.get("size"):
+                extra.append(human_size(v.get("size")))
+            tk.Label(text, text="  ·  ".join([x for x in extra if x]), font=(FONT, 8), fg=FG_DIM,
+                     bg=PANEL2, anchor="w").pack(fill="x")
+            ttk.Button(row, text="下载", width=6,
+                       command=lambda vv=v: self._dl(vv)).pack(side="right", padx=8)
+            self._bind_row_click(row, lambda vv=v: self._dl(vv))
+    def _toggle_group(self, g):
+            if g in self._expanded:
+                self._expanded.discard(g)
+            else:
+                self._expanded.add(g)
+            self._render_rows()
 
-    def _copy_name(self, ttl):
-        self.top.clipboard_clear()
-        self.top.clipboard_append(ttl)
-        messagebox.showinfo("完成", f"已复制名称：{ttl}", parent=self.top)
+    # ---------------------------------------------------------- 数据分组
+    def _all_gvs(self):
+        extra = [str(x) for x in (self.hit.get("versions") or [])] + \
+                [str(x) for x in ((self.detail or {}).get("game_versions") or [])]
+        s = {self._norm_gv(x) for v in self.versions for x in (v.get("game_versions") or []) if self._is_gv(x)}
+        s |= {self._norm_gv(x) for x in extra if self._is_gv(x)}
+        return sorted(s, key=self._gv_sort_key, reverse=True)
 
-    def _set_filter(self, g):
-        self.filter = g
-        self.page = 1
-        self._render_rows()
-
-    def _page(self, delta):
-        self.page = min(max(1, self.page + delta), self._pages())
-        self._render_rows()
-
-    def _pages(self):
-        rows = self._filtered()
-        return max(1, (len(rows) + self.per - 1) // self.per)
+    def _gv_ok(self, v, g):
+        return any(self._is_gv(x) and self._norm_gv(x) == g for x in (v.get("game_versions") or []))
 
     @staticmethod
     def _is_gv(g):
-        # 只认 x.y 形式（1.20.1 / 26.4-snapshot-10 都归一到大版本 1.20 / 26.4），
-        # 周快照 20w45a 这类不进筛选按钮，否则一排按钮会有几百个
+        # 只认 x.y 形式（1.20.1 / 26.4-snapshot-10 归一到大版本），周快照 20w45a 不进版本按钮
         return bool(re.match(r"^\d+\.\d+", str(g).strip()))
 
-    def _filtered(self):
-        if self.filter == "全部":
-            return self.versions
-        return [v for v in self.versions
-                if any(self._is_gv(g) and self._norm_gv(g) == self.filter for g in v.get("game_versions", []))]
-
-    def _render_rows(self):
-        for w in self._inner.winfo_children():
-            w.destroy()
-        rows = self._filtered()
-        total = len(rows)
-        pages = max(1, (total + self.per - 1) // self.per)
-        self.page = min(max(1, self.page), pages)
-        start = (self.page - 1) * self.per
-        try:
-            mc_min, mc_max = self.app._mc_gv_bounds()
-        except Exception:  # noqa: BLE001
-            mc_min, mc_max = None, None
-        for v in rows[start:start + self.per]:
-            row = tk.Frame(self._inner, bg=PANEL, highlightbackground=PANEL2, highlightthickness=1)
-            row.pack(fill="x", pady=3)
-            text = tk.Frame(row, bg=PANEL)
-            text.pack(side="left", fill="both", expand=True, padx=10, pady=6)
-            gvs = [str(g) for g in v.get("game_versions", [])]
-            # 行标题用这个文件实际适配的版本区间（PCL 详情页同款），不再拿列表里第一个快照号冒充
-            gv = gv_span_text(gvs, mc_min, mc_max)
-            loaders = [str(l).lower() for l in v.get("loaders", [])]
-            # 只认真正的加载器：CF 会把 Minecraft/Client/Server 混进 loaders，不能显示成 "minecraft"
-            loader_label = next((content.LOADER_LABELS[l] for l in loaders if l in KNOWN_LOADERS), None) or "原版"
-            vnum = v.get("version_number", "")
-            preview = "预览版" if any(k in vnum.lower() for k in ("preview", "beta", "alpha", "rc")) else ""
-            head = f"{loader_label} {gv}"
-            tk.Label(text, text=f"{head}{(' ' + preview) if preview else ''}",
-                     font=(FONT, 10, "bold"), fg=FG, bg=PANEL, anchor="w").pack(fill="x")
-            tk.Label(text, text=f"{vnum}  ·  {v.get('date', '')}", font=(FONT, 8), fg=FG_DIM, bg=PANEL, anchor="w").pack(fill="x")
-            ttk.Button(row, text="下载",
-                       command=lambda vv=v: self._dl(vv)).pack(side="right", padx=10, pady=6)
-        if not rows:
-            tk.Label(self._inner, text="没有符合该过滤条件的版本", font=(FONT, 9), fg=FG_DIM, bg=BG).pack(pady=10)
-        self._pinfo.set(f"共 {total} 条 · 每页 {self.per} 条 · 共 {pages} 页")
-        self._pcur.configure(text=f"{self.page} / {pages}")
-        self._pprev.configure(state="disabled" if self.page <= 1 else "normal")
-        self._pnext.configure(state="disabled" if self.page >= pages else "normal")
+    def _loader_of(self, v):
+        for l in (v.get("loaders") or []):
+            lk = str(l).lower()
+            if lk in KNOWN_LOADERS:
+                return lk, content.LOADER_LABELS.get(lk, str(l))
+        return "vanilla", "原版"
 
     def _dl(self, v):
         name = (v.get("filename") or v.get("version_number") or "download")
@@ -6422,6 +7990,7 @@ class ContentDetail:
         self.app._download_uri(self.key, v.get("url", ""), v.get("sha1"), v.get("filename", "download"),
                                self.detail.get("title", name) + " " + v.get("version_number", ""),
                                v.get("size"))
+
 
 
 

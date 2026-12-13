@@ -16,7 +16,12 @@ SCOPE = "XboxLive.signin offline_access"
 
 
 class AuthError(Exception):
-    pass
+    """code 保存接口返回的机器可读错误码（如 authorization_pending），
+    供设备码轮询区分「继续等待」和「真失败」。"""
+
+    def __init__(self, msg, code=""):
+        super().__init__(msg)
+        self.code = code or ""
 
 
 # ---------------------------------------------------------------- 离线
@@ -39,11 +44,20 @@ def _post_form(url: str, data: dict):
         with urllib.request.urlopen(req, timeout=30, context=net._ctx) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
+        code, desc, raw = "", "", ""
         try:
-            err = json.loads(e.read().decode("utf-8"))
+            raw = e.read().decode("utf-8", "ignore")
+            err = json.loads(raw)
+            if isinstance(err, dict):
+                code = str(err.get("error") or "")
+                desc = str(err.get("error_description") or "")
         except Exception:  # noqa: BLE001
             err = {}
-        raise AuthError(f"微软接口错误 {e.code}: {err.get('error_description', err)}")
+        if not desc and not code:
+            desc = raw[:300]
+        raise AuthError(f"微软接口错误 {e.code}: {code} {desc}".strip(), code=code)
+    except urllib.error.URLError as e:
+        raise AuthError(f"无法连接微软登录服务器（网络问题）：{e.reason}")
 
 
 def _post_json(url: str, payload: dict):
@@ -73,12 +87,21 @@ def ms_device_code(client_id: str) -> dict:
 
 def ms_poll_token(client_id: str, device_code: str, interval: int = 5,
                   timeout: int = 600, on_wait=None) -> dict:
-    """轮询等待用户在浏览器完成登录。"""
+    """轮询等待用户在浏览器完成登录。
+
+    微软在「用户还没输完代码」时返回 400 AADSTS70016（error=authorization_pending），
+    这是正常等待状态，必须继续轮询，不能当成失败。
+    第一次请求立即发出（用户可能已经授权完），避免白等一个间隔。
+    """
+    PENDING = ("authorization_pending", "slow_down", "AADSTS70016")
+    DEAD = ("authorization_declined", "expired_token", "bad_verification_code",
+            "code_expired", "invalid_grant", "AADSTS70008", "AADSTS50199")
     start = time.time()
+    wait = max(3, int(interval or 5))
+    attempt = 0
+    log.info("开始轮询微软授权，间隔 %ds，上限 %ds", wait, timeout)
     while time.time() - start < timeout:
-        if on_wait:
-            on_wait()
-        time.sleep(interval)
+        attempt += 1
         try:
             res = _post_form(f"{MS_AUTHORITY}/token", {
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -86,14 +109,29 @@ def ms_poll_token(client_id: str, device_code: str, interval: int = 5,
                 "device_code": device_code,
             })
         except AuthError as e:
-            if "authorization_pending" in str(e) or "slow_down" in str(e):
-                continue
-            if "authorization_declined" in str(e) or "expired_token" in str(e):
-                raise AuthError("登录已取消或已过期，请重试")
-            raise
-        if "access_token" in res:
-            return res
-    raise AuthError("登录超时(15分钟)，请重试")
+            code = getattr(e, "code", "") or ""
+            text = str(e)
+            if code in PENDING or any(k in text for k in PENDING):
+                # 微软要求限速时加大间隔
+                if code == "slow_down" or "slow_down" in text:
+                    wait += 5
+                    log.info("微软要求限速，轮询间隔调到 %ds", wait)
+            elif code in DEAD or any(k in text for k in ("authorization_declined", "expired_token")):
+                raise AuthError("登录已取消或已过期，请重新登录") from None
+            else:
+                raise
+        else:
+            if "access_token" in res:
+                log.info("微软授权完成：用时 %.1fs，轮询 %d 次", time.time() - start, attempt)
+                return res
+        if on_wait:
+            try:
+                on_wait(time.time() - start, attempt)
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(wait)
+    log.warning("微软授权超时：%.0fs / %d 次轮询", time.time() - start, attempt)
+    raise AuthError("登录超时，请重新点击微软登录")
 
 
 def _xbox_auth(rps_ticket: str):
@@ -142,11 +180,18 @@ def _mc_profile(access_token: str):
 
 
 def ms_complete(access_token: str) -> dict:
+    t0 = time.time()
     xbox_token, uhs1 = _xbox_auth(access_token)
+    t1 = time.time()
     xsts_token, uhs2 = _xsts_auth(xbox_token)
+    t2 = time.time()
     uhs = uhs2 or uhs1
     mc_token = _mc_login(xsts_token, uhs)
+    t3 = time.time()
     profile = _mc_profile(mc_token)
+    t4 = time.time()
+    log.info("微软登录链路耗时：Xbox %.2fs / XSTS %.2fs / MC令牌 %.2fs / 档案 %.2fs，合计 %.2fs",
+             t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0)
     return {
         "type": "ms",
         "name": profile.get("name", "Steve"),

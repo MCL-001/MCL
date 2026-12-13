@@ -212,6 +212,10 @@ def lib_download_info(lib: dict):
     p = lib_path(lib)
     if art.get("url"):
         return art.get("url"), art.get("sha1"), p
+    if str(lib.get("name", "")).startswith("io.github.vyskoyenebo:neofabric-loader:"):
+        # NeoFabric 的 loader jar 只发在 GitHub release，没有 maven，不能按 group 拼路径
+        return ("https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/"
+                "neofabric-loader-1.2.0.jar"), art.get("sha1"), p
     dl = lib.get("downloads") or {}
     # 像 1.12.2 的 net.java.jinput:jinput-platform:2.0.5 只有 classifiers（原生库），
     # 根本没有主 jar；不去拼地址硬下，交给 ensure_natives 处理，否则一定 404
@@ -222,6 +226,10 @@ def lib_download_info(lib: dict):
     base = lib.get("url") or ""
     if not base and len(parts) >= 3:
         g = parts[0]
+        if g.startswith("io.github.vyskoyenebo"):
+            # NeoFabric 的 loader 只发在 GitHub release，没有公共 maven 仓库
+            return ("https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/"
+                    "neofabric-loader-1.2.0.jar"), art.get("sha1"), p
         if g.startswith("net.fabricmc"):
             base = "https://maven.fabricmc.net"
         elif g.startswith("org.quiltmc"):
@@ -543,6 +551,15 @@ def ensure_natives(vj: dict, progress=None) -> Path:
 # ---------------------------------------------------------------- 完整安装
 def ensure_version(vj: dict, progress=None) -> dict:
     """确保客户端 jar / 库 / 资源 / natives 就绪。progress(msg, done, total)"""
+    # 整合包指针版如果找不到底层版本，合并结果会只剩 id/jar，没有 mainClass 和
+    # libraries。此时直接报「缺少底层版本」，别等到去镜像站下一个不存在的版本
+    # 才抛 HTTP 404，那样玩家根本看不懂哪里错了。
+    if not vj or not vj.get("mainClass") or not (vj.get("libraries") or []):
+        base = (vj or {}).get("inheritsFrom") or "原版/加载器版本"
+        raise RuntimeError(
+            f"缺少底层版本「{base}」：这个整合包要靠它才能启动。\n"
+            f"请先在「下载 → 加载器」里装好 {base}（或者同版本的 Fabric/Forge），再回来启动。"
+        )
 
     def _libs(p):
         libs = [l for l in vj.get("libraries", []) if rule_allows(l.get("rules"))]
@@ -743,7 +760,8 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
                 p = paths.libraries_dir() / rel
                 if not p.exists():
                     continue
-                if ("fabricmc" in p.as_posix()) or ("quiltmc" in p.as_posix()):
+                if ("fabricmc" in p.as_posix()) or ("quiltmc" in p.as_posix()) \
+                        or ("neofabric" in p.as_posix()):
                     continue
                 vparts.append(str(p))
             vparts.append(str(client_jar))
@@ -905,6 +923,122 @@ def class_int_constant(jar_path, class_name: str, field_name: str):
 
 
 _FORGE_BUILD_CACHE = {}
+
+
+# ---------------------------------------------------------------- NeoFabric
+NEOFABRIC_LOADER_VERSION = "1.2.0"
+NEOFABRIC_LOADER_SHA256 = "b6c5d9d1f27fc0da250fc96a5095ac68cedb99bf46d6bd45206e0dcb60171f23"
+NEOFABRIC_LOADER_URLS = (
+    "https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/neofabric-loader-1.2.0.jar",
+    "https://gh-proxy.com/https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/neofabric-loader-1.2.0.jar",
+    "https://ghfast.top/https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/neofabric-loader-1.2.0.jar",
+)
+
+
+def _sha256_of(path, chunk=1 << 20) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def neofabric_loader_cache(progress=None) -> Path:
+    """取 NeoFabric Loader jar：缓存命中且 SLA 正确直接用，否则 GitHub→镜像 逐个试。"""
+    cache = paths.cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+    dst = cache / f"neofabric-loader-{NEOFABRIC_LOADER_VERSION}.jar"
+    if dst.exists() and _sha256_of(dst) == NEOFABRIC_LOADER_SHA256:
+        return dst
+    if dst.exists():
+        try:
+            dst.unlink()
+        except OSError:
+            pass
+    last = None
+    for u in NEOFABRIC_LOADER_URLS:
+        try:
+            net.download_sharded(u, dst, progress=progress, workers=6)
+            if _sha256_of(dst) != NEOFABRIC_LOADER_SHA256:
+                raise RuntimeError("SHA-256 校验失败，下载到的不是官方 jar")
+            return dst
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log.warning("NeoFabric loader 下载失败 %s -> %s", u, e)
+            try:
+                dst.unlink()
+            except OSError:
+                pass
+    raise RuntimeError(f"NeoFabric Loader 下载失败（GitHub 与镜像都不通）：{last}")
+
+
+def install_neofabric(mcver: str, loader_ver: str = NEOFABRIC_LOADER_VERSION,
+                      progress=None, set_text=None) -> str:
+    """不跑官方安装器：直接按 loader jar 内 fabric-installer.json 生成版本 json。
+    （官方安装器也只会做这件事，但它会再从 GitHub 下载一遍 40MB 的 loader，很慢）
+    返回原始版本 id（neofabric-loader-<loader>-<mc>），UI 之后改名为标准名。"""
+    import time
+    import zipfile
+
+    def say(t):
+        if set_text:
+            set_text(t)
+
+    say("正在下载 NeoFabric Loader…")
+    jar = neofabric_loader_cache(progress=progress)
+    say("正在读取 NeoFabric 元数据…")
+    with zipfile.ZipFile(str(jar)) as z:
+        meta = json.loads(z.read("fabric-installer.json").decode("utf-8"))
+    main = (meta.get("mainClass") or {}).get("client")
+    if not main:
+        raise RuntimeError("NeoFabric Loader 缺客户端 mainClass，安装包不完整")
+
+    # 1) loader jar 放本地 libraries，启动时按文件直接过检
+    loader_rel = (f"io/github/vyskoyenebo/neofabric-loader/{loader_ver}/"
+                  f"neofabric-loader-{loader_ver}.jar")
+    loader_dst = paths.libraries_dir() / loader_rel
+    loader_dst.parent.mkdir(parents=True, exist_ok=True)
+    if not loader_dst.exists() or loader_dst.stat().st_size != jar.stat().st_size:
+        shutil.copy2(jar, loader_dst)
+    loader_sha1 = net.sha1_of(jar)
+
+    # 2) libraries = loader + intermediary + jar 内 common/client
+    libs = [{"name": f"io.github.vyskoyenebo:neofabric-loader:{loader_ver}",
+             "url": "https://github.com/VyskoyeNebo/NeoFabric/releases/download/v1.2.0/",
+             "sha1": loader_sha1, "size": int(jar.stat().st_size)}]
+    libs.append({"name": f"net.fabricmc:intermediary:{mcver}",
+                 "url": "https://maven.fabricmc.net/"})
+    for sec in ("client", "common"):
+        for lib in ((meta.get("libraries") or {}).get(sec) or []):
+            item = {k: lib[k] for k in ("name", "url", "md5", "sha1", "sha256", "size")
+                    if lib.get(k) is not None}
+            if item.get("name"):
+                libs.append(item)
+
+    # 3) 版本 json：继承原版；FabricMcEmu 让 KnotClient 找得到原版 classpath
+    vid = f"neofabric-loader-{loader_ver}-{mcver}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    major = 17 if mcver in ("1.20.1", "1.20.2", "1.20.3", "1.20.4") else 21
+    vj = {"id": vid, "inheritsFrom": mcver, "type": "release",
+          "releaseTime": now, "time": now, "mainClass": main,
+          "arguments": {"game": [],
+                        "jvm": ["-DFabricMcEmu= net.minecraft.client.main.Main "]},
+          "libraries": libs,
+          "javaVersion": {"component": "java-runtime-gamma", "majorVersion": major}}
+    d = paths.versions_dir() / vid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{vid}.json").write_text(json.dumps(vj, ensure_ascii=False, indent=2),
+                                   encoding="utf-8")
+
+    # 4) 先把依赖库补齐（loader 已在本地，其余走 fabric maven/BMCL）
+    say("正在补全 NeoFabric 依赖库…")
+    for lib in libs:
+        try:
+            ensure_library(lib)
+        except Exception as e:  # noqa: BLE001
+            log.warning("NeoFabric 依赖下载失败 %s: %s", lib.get("name"), e)
+    return vid
 
 
 def forge_reported_build(jar_path) -> int:

@@ -91,6 +91,17 @@ def download_url_of(release):
     return release.get("html_url") or ""
 
 
+def build_of_release(release):
+    """从 Release 名字/说明里抠构建号，例如「MCL 1.0.01.00-Beta_version2（构建 233）」→ 233。"""
+    if not isinstance(release, dict):
+        return 0
+    for field in ("name", "body", "tag_name"):
+        m = re.search(r"构建\s*[#＃]?\s*(\d+)", str(release.get(field) or ""))
+        if m:
+            return int(m.group(1))
+    return 0
+
+
 # ---------------------------------------------------------------- 本地 update.json
 def manifest_candidates(base_dir, mcl_dir=None):
     """列出可能存放 update.json 的路径（exe 所在目录优先，其次 MCL 目录）。"""
@@ -183,12 +194,20 @@ def check_update(current, timeout=12, include_pre=True, current_build=None, loca
     tag = str(rel.get("tag_name") or "")
     if not tag:
         return None
-    if parse_version(tag) <= parse_version(current):
+    # tag 里通常只有版本号，构建号藏在 Release 名字里；两个通道都用「构建号优先」判断
+    rel_build = build_of_release(rel)
+    cur_b = build_number(current_build)
+    newer = False
+    if rel_build and cur_b:
+        newer = rel_build > cur_b or (rel_build == cur_b and parse_version(tag) > parse_version(current))
+    else:
+        newer = parse_version(tag) > parse_version(current)
+    if not newer:
         return None
     return {
         "tag": tag,
         "version": tag,
-        "build": 0,
+        "build": rel_build,
         "name": str(rel.get("name") or tag),
         "body": str(rel.get("body") or "").strip(),
         "prerelease": bool(rel.get("prerelease")),

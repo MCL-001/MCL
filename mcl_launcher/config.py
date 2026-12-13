@@ -37,6 +37,9 @@ DEFAULT = {
     "mcSeenRelease": "",           # 上次见到的官方最新正式版 id
     "mcSeenSnapshot": "",          # 上次见到的官方最新快照 id
     "ignoredMcVersion": "",        # 玩家点过「忽略此版本」的游戏版本 id
+    "accentColor": "",             # 界面强调色（#rrggbb），空用默认绿
+    "fgColor": "",                 # 字体（前景）颜色（#rrggbb），空用默认白
+    "theme": "dark",               # 昼夜主题：dark=夜晚 / light=白天
 }
 
 

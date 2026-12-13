@@ -59,7 +59,7 @@ LOADER_OPTIONS = {
 LOADER_LABELS = {
     "fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
     "quilt": "Quilt", "optifine": "OptiFine", "liteloader": "LiteLoader",
-    "iris": "Iris", "": "全部",
+    "neofabric": "NeoFabric", "iris": "Iris", "": "全部",
 }
 
 # 内容分类（PCL 风格中文类型下拉）。前段为加载器，后段为 Modrinth 分类
@@ -142,7 +142,7 @@ def cfwidget_project(slug: str) -> dict:
     slug = (slug or "").strip().lower()
     if not slug or " " in slug:
         raise ContentError("请输入 CurseForge 项目名（英文短横线形式，如 sodium）")
-    data = net.get_json(f"{CFW_API}/minecraft/mc-mods/{slug}", timeout=25)
+    data = net.get_json(f"{CFW_API}/minecraft/mc-mods/{slug}", timeout=8)
     dl = data.get("download") or {}
     fname = dl.get("name") or dl.get("display") or "download.jar"
     fid = dl.get("id")
@@ -218,6 +218,10 @@ def modrinth_search(query: str, ptype: str, game_versions=None, loaders=None,
         data = net.get_json(url, timeout=30)
         rows = data.get("hits", [])
         for h in rows:
+            cats = [str(c).lower() for c in (h.get("categories") or [])]
+            # 搜索结果只给分类，不给真正的 loaders：这里只挑出是加载器的那些，
+            # 「library / optimization」这种分类不能当加载器显示（不然会冒出 Fabric/library）
+            ldrs = [c for c in cats if c in LOADER_LABELS]
             hits_all.append({
                 "project_id": h.get("project_id"),
                 "title": h.get("title", ""),
@@ -225,7 +229,8 @@ def modrinth_search(query: str, ptype: str, game_versions=None, loaders=None,
                 "description": (h.get("description") or "")[:180],
                 "author": (h.get("author") or ""),
                 "downloads": h.get("downloads", 0),
-                "loaders": h.get("display_categories") or h.get("categories") or [],
+                "loaders": ldrs,
+                "categories": cats,
                 "versions": [str(v) for v in (h.get("versions") or [])],
                 "icon_url": h.get("icon_url", ""),
                 "project_type": h.get("project_type", ptype),
@@ -264,6 +269,25 @@ def modrinth_pick_version(project_id: str, game_versions=None, loaders=None):
         "size": f.get("size"),
         "version_number": v.get("version_number", ""),
         "game_versions": v.get("game_versions", [])[:3],
+    }
+
+
+def modrinth_version_file(sha1: str):
+    """按文件 sha1 反查 Modrinth 版本：返回 {project_id, version_number, filename}；查不到 None"""
+    if not sha1:
+        return None
+    try:
+        data = net.get_json(f"{MODRINTH_API}/version_file/{sha1}?algorithm=sha1", timeout=25)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict) or not data.get("project_id"):
+        return None
+    files = data.get("files") or []
+    return {
+        "project_id": data.get("project_id", ""),
+        "version_number": data.get("version_number", ""),
+        "filename": (files[0].get("filename") if files else "") or "",
+        "date": (data.get("date_published") or "")[:10],
     }
 
 
@@ -319,6 +343,7 @@ def modrinth_project_versions(project_id: str) -> list:
             "version_number": v.get("version_number", ""),
             "game_versions": v.get("game_versions", []),
             "loaders": v.get("loaders", []),
+            "channel": v.get("version_type", "") or "release",
             "url": f.get("url", ""),
             "filename": f.get("filename", "download"),
             "sha1": (f.get("hashes") or {}).get("sha1"),
@@ -328,13 +353,15 @@ def modrinth_project_versions(project_id: str) -> list:
 
 
 def modrinth_project_dependencies(project_id: str) -> list:
-    """收集该项目的必装前置（required dependencies），按加载器分组：
-    返回 [{project_id, title, loaders: [Fabric, NeoForge...]}]，按依赖出现顺序去重。"""
+    """收集该项目的必装前置（required dependencies），并记住"哪个游戏版本 + 哪个加载器"需要它：
+    返回 [{project_id, title, loaders: [...], game_versions: [...], pairs: [[gv, loader], ...]}]。
+    详情页每个游戏版本/加载器长条只显示自己那一份前置。"""
     data = net.get_json(f"{MODRINTH_API}/project/{project_id}/version", timeout=30)
     deps = {}
     order = []
     for v in data:
-        loaders = [l for l in (v.get("loaders") or []) if l]
+        loaders = [str(l).lower() for l in (v.get("loaders") or []) if l]
+        gvs = [str(g) for g in (v.get("game_versions") or []) if g]
         for d in v.get("dependencies") or []:
             if d.get("dependency_type") != "required":
                 continue
@@ -344,10 +371,13 @@ def modrinth_project_dependencies(project_id: str) -> list:
             if pid == project_id:
                 continue  # 上游数据偶发"自己依赖自己"，无意义，跳过
             if pid not in deps:
-                deps[pid] = set(loaders)
+                deps[pid] = {"loaders": set(), "gvs": set(), "pairs": set()}
                 order.append(pid)
-            else:
-                deps[pid].update(loaders)
+            deps[pid]["loaders"].update(loaders)
+            deps[pid]["gvs"].update(gvs)
+            for g in gvs:
+                for l in loaders:
+                    deps[pid]["pairs"].add((g, l))
     if not order:
         return []
     # 批量查依赖项目标题（ids 需 URL 编码）
@@ -355,15 +385,24 @@ def modrinth_project_dependencies(project_id: str) -> list:
         url = f"{MODRINTH_API}/projects?ids={urllib.parse.quote(json.dumps(order))}"
         projects = net.get_json(url, timeout=30)
     except Exception:  # noqa: BLE001
-        return [{"project_id": p, "title": "", "loaders": sorted(deps[p])} for p in order]
+        projects = []
     title_map = {}
+    icon_map = {}
     for p in projects:
         pid = p.get("id") or p.get("project_id", "")
         title_map[str(pid)] = p.get("title", "")
+        icon_map[str(pid)] = p.get("icon_url", "") or ""
     out = []
     for p in order:
-        out.append({"project_id": p, "title": title_map.get(str(p), ""),
-                    "loaders": sorted(deps[p])})
+        info = deps[p]
+        out.append({
+            "project_id": p,
+            "title": title_map.get(str(p), ""),
+            "icon": icon_map.get(str(p), ""),
+            "loaders": sorted(info["loaders"]),
+            "game_versions": sorted(info["gvs"], key=lambda s: [int(x) for x in __import__("re").findall(r"\d+", s)] or [0]),
+            "pairs": sorted([list(x) for x in info["pairs"]]),
+        })
     return out
 
 
@@ -687,7 +726,7 @@ def curse_search(api_key: str, query: str, ptype: str, game_version: str = "",
             params["gameVersion"] = game_version
         url = f"{base}/mods/search?{urllib.parse.urlencode(params)}"
         try:
-            data = net.get_json(url, timeout=30, headers=hdr)
+            data = net.get_json(url, timeout=8, headers=hdr)
         except Exception:
             # 镜像临时故障时，按项目名兜底（CFWidget 免密钥单项目）
             q = (query or "").strip()
@@ -751,6 +790,20 @@ def curse_pick_file(api_key: str, hit: dict) -> dict:
         raise
 
 
+def curse_recent_files(api_key: str, project_id, size: int = 20, game_version: str = "") -> list:
+    """只拉最新的 size 个文件（更新检查用，避免一次拉上百个文件拖慢检查）。
+    传 game_version 时让服务端先按 MC 版本过滤，通常一次请求就能拿到目标文件。"""
+    base, hdr = _cf_target(api_key)
+    qs = f"pageSize={size}&sortField=1&sortOrder=desc"
+    if game_version:
+        qs += "&gameVersion=" + str(game_version)
+    try:
+        d = net.get_json(f"{base}/mods/{project_id}/files?{qs}", timeout=8, headers=hdr)
+        return d.get("data") or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def curse_download(api_key: str, hit: dict, ptype: str, progress=None, dest_dir=None,
                    version=None, isolate: bool = True) -> Path:
     base, hdr = _cf_target(api_key)
@@ -805,31 +858,44 @@ def curseforge_project_detail(api_key: str, project_id) -> dict:
 _CURSE_LOADER_MAP = {x.lower(): x for x in ("Fabric", "Forge", "NeoForge", "Quilt", "LiteLoader", "OptiFine")}
 
 
-def curseforge_project_versions(api_key: str, project_id, limit: int = 500, page: int = 100) -> list:
-    """获取 CurseForge 项目文件列表（版本行数据；有密钥官方 API，无密钥走镜像）。
-    并发拉前 limit 条（单页最多 100）：只拉首页的话，JEI 这种上千文件的项目会显得"版本很少"。"""
-    base, hdr = _cf_target(api_key)
-    pages = max(1, (limit + page - 1) // page)
+# 远古版本候选：详情页除了前几页新文件，再按这些老版本各拉一次，
+# 避免镜像只翻前几页时把 1.11.2 ~ 1.8 的文件漏成"没有远古版"。
+_CF_OLD_GVS = ["1.7.10", "1.8", "1.8.8", "1.8.9", "1.9", "1.9.4",
+               "1.10", "1.10.2", "1.11", "1.11.2"]
 
-    def fetch(i):
-        try:
-            d = net.get_json(
-                f"{base}/mods/{project_id}/files?pageSize={page}&index={i * page}"
-                f"&sortField=1&sortOrder=desc", timeout=30, headers=hdr)
-            return d.get("data") or []
-        except Exception:  # noqa: BLE001
-            return []
+
+def curseforge_project_versions(api_key: str, project_id, limit: int = 2000, page: int = 100) -> list:
+    """获取 CurseForge 项目文件列表（版本行数据；有密钥官方 API，无密钥走镜像）。
+    前 3 页拿新文件，再按固定老版本清单各筛一次拿远古文件；镜像偶发 570，重试 3 次。"""
+    base, hdr = _cf_target(api_key)
+
+    def fetch_file(url):
+        for _ in range(3):
+            try:
+                return net.get_json(url, timeout=20, headers=hdr).get("data") or []
+            except Exception:  # noqa: BLE001
+                pass
+        return []
+
+    modern = [f"{base}/mods/{project_id}/files?pageSize={page}&index={i * page}"
+              f"&sortField=1&sortOrder=desc" for i in range(6)]
+    old = [f"{base}/mods/{project_id}/files?pageSize={page}&index=0&gameVersion={g}"
+           for g in _CF_OLD_GVS]
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(6, pages)) as pool:
-        batches = list(pool.map(fetch, range(pages)))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        batches = list(pool.map(fetch_file, modern + old))
 
     out = []
+    seen = set()
     for rows in batches:
         for f in rows:
             gvs = f.get("gameVersions") or []
             loaders = [x for x in gvs if x.lower() in _CURSE_LOADER_MAP]
             fid = f.get("id")
+            if fid in seen:
+                continue
+            seen.add(fid)
             fname = f.get("fileName") or "download"
             url = f.get("downloadUrl") or f.get("fileUrl") or ""
             if not url and fid:
@@ -842,6 +908,7 @@ def curseforge_project_versions(api_key: str, project_id, limit: int = 500, page
                 "version_number": f.get("displayName") or f.get("fileName", ""),
                 "game_versions": gvs,
                 "loaders": loaders,
+                "channel": {1: "release", 2: "beta", 3: "alpha"}.get(f.get("releaseType"), "release"),
                 "url": _cf_cdn(url),
                 "filename": fname,
                 "sha1": None,
@@ -890,6 +957,20 @@ def _meta_versions(urls, timeout=10):
     return []
 
 
+def _num_key(v):
+    """版本号转数字元组，用于按"新→旧"排序（26.3-66.1.0 → [26,3,66,1,0]）"""
+    parts = re.findall(r"\d+", str(v))
+    return [int(p) for p in parts] or [0]
+
+
+def _newest_first(vs):
+    """统一排序：新版本在上、旧版本在下；同号稳定版优先于 beta/alpha/pre"""
+    def key(v):
+        pre = 0 if re.search(r"beta|alpha|snapshot|-pre|-rc", str(v), re.I) else 1
+        return (_num_key(v), pre)
+    return sorted(vs, key=key, reverse=True)
+
+
 def _fabric_like_versions(meta_base, mcver):
     """Fabric/Quilt meta 的 loader 版本列表（稳定版优先，最后一条最旧）；404=该版本不支持"""
     import urllib.error
@@ -933,6 +1014,29 @@ def quilt_installer_info():
     return _fabric_like_installer(QUILT_META)
 
 
+# NeoFabric 没有 meta 接口：版本、安装器、Loader 全是安装器里写死的固定值。
+# 支持的游戏版本来自 NeoFabricReleaseProvider.MINECRAFT_VERSIONS（18 个正式版）。
+NEOFABRIC_LOADER_VERSION = "1.2.0"
+NEOFABRIC_INSTALLER_URL = (
+    "https://github.com/VyskoyeNebo/NeoFabric-Installer/releases/download/v1.2.0/"
+    "neofabric-installer-1.2.0.jar")
+NEOFABRIC_GAME_VERSIONS = (
+    "1.21.11", "1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6", "1.21.5",
+    "1.21.4", "1.21.3", "1.21.2", "1.21.1", "1.21",
+    "1.20.6", "1.20.5", "1.20.4", "1.20.3", "1.20.2", "1.20.1")
+
+
+def neofabric_versions(mcver):
+    """NeoFabric 只支持固定的 18 个正式版，Loader 版本固定 1.2.0。"""
+    if str(mcver or "").strip() in NEOFABRIC_GAME_VERSIONS:
+        return [NEOFABRIC_LOADER_VERSION]
+    return []
+
+
+def neofabric_installer_info():
+    return NEOFABRIC_LOADER_VERSION, NEOFABRIC_INSTALLER_URL
+
+
 def forge_versions(mcver):
     """该游戏版本的 Forge 版本（maven-metadata，如 26.3-66.1.0），取最新 60 个稳定版"""
     vs = _meta_versions([FORGE_MAVEN_MIRROR, FORGE_MAVEN_META])
@@ -946,7 +1050,7 @@ def forge_versions(mcver):
             return [0]
 
     out.sort(key=key)
-    return out[-60:]
+    return _newest_first(out[-60:])
 
 
 LOADER_ICONS = {
@@ -991,16 +1095,24 @@ def effective_type(vj, vid=""):
 
 
 
+LOADER_ICONS["neofabric"] = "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"
+
+
 def parse_loader_vid(vid):
     """从版本文件夹名解析 (游戏版本号, 加载器key, 加载器版本)；识别不了返回 None"""
     import re
     # MCL 标准命名：1.21.8-Forge_58.0.0 / 1.21.8-NeoForge_21.1.0 / 1.21.8-Fabric_0.16.9
-    m = re.match(r"^([0-9][0-9.]*)-(Fabric|Forge|NeoForge|Quilt|OptiFine|LiteLoader)_(.+)$", vid)
+    m = re.match(r"^([0-9][0-9.]*)-(Fabric|NeoFabric|Forge|NeoForge|Quilt|OptiFine|LiteLoader)_(.+)$", vid)
     if m:
         _names = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                  "neofabric": "NeoFabric",
                   "quilt": "Quilt", "optifine": "OptiFine", "liteloader": "LiteLoader"}
         key = next(k for k, n in _names.items() if n == m.group(2))
         return m.group(1), key, m.group(3)
+    # NeoFabric 安装器原生目录名：neofabric-loader-1.2.0-1.21.11
+    m = re.match(r"^neofabric-loader-([0-9][0-9.]*)-([0-9][0-9.]*)$", vid)
+    if m:
+        return m.group(2), "neofabric", m.group(1)
     m = re.match(r"^(fabric|quilt)-loader-(.+)-([0-9][0-9.]*)$", vid)
     if m:
         return m.group(3), m.group(1), m.group(2)
@@ -1034,8 +1146,11 @@ def forge_recommended(mcver):
 def neoforge_versions(mcver):
     """该游戏版本的 NeoForge 版本（官方源被墙时走 BMCLAPI 镜像）"""
     vs = _meta_versions([NEOFORGE_MAVEN_MIRROR, NEOFORGE_MAVEN_META])  # 镜像优先，国内快
-    # NeoForge 版本号前段对应 MC：1.21.8 → 21.8；26.3 → 26.3
+    # NeoForge 版本号前段对应 MC：1.21.1 → 21.1.x；1.21 → 21.0.x；26.3 → 26.3.x
     prefix = mcver[2:] if mcver.startswith("1.") else mcver
+    if re.fullmatch(r"\d+", prefix):
+        prefix += ".0"
+    prefix += "."  # 必须带点，否则 21.1 会误匹配 21.11.x
     out = [v for v in vs if v.startswith(prefix)]
 
     def rank(v):
@@ -1045,7 +1160,7 @@ def neoforge_versions(mcver):
         return (prerelease, base)
 
     out.sort(key=rank)
-    return out
+    return _newest_first(out)
 
 
 def liteloader_versions(mcver):
@@ -1068,7 +1183,7 @@ def liteloader_versions(mcver):
         if v not in seen:
             seen.add(v)
             uniq.append(v)
-    return uniq
+    return _newest_first(uniq)
 
 
 def optifine_versions(mcver):
@@ -1097,7 +1212,7 @@ def optifine_versions(mcver):
         return (t, n)
 
     out.sort(key=_of_key)
-    return out
+    return list(reversed(out))
 
 
 def optifine_installer_url(mcver, ver):
@@ -1360,6 +1475,46 @@ def _my_translate(text: str, timeout: float = 10) -> str:
     if not zh or _zh_norm(zh) == _zh_norm(text):
         raise RuntimeError("no translation")
     return zh
+
+
+def zh_reverse_query(query: str, limit: int = 3) -> list:
+    """用户拿中文名搜（比如「我的世界交通铁路」）：用本地「英文→中文」表反查英文原名。
+    完全相等 > 以它开头 > 包含它，越短越靠前；没命中返回空列表。"""
+    try:
+        _zh_load()
+    except Exception:  # noqa: BLE001
+        return []
+    q = re.sub(r"[\s\-_:：、，,。.（）()\[\]【】]+", "", (query or "")).lower()
+    if not q:
+        return []
+    pairs = []
+    try:
+        with _ZH_LOCK:
+            pairs.extend(list(_ZH_CACHE.items()))
+    except Exception:  # noqa: BLE001
+        pass
+    for en_key, zh in KNOWN_ZH.items():
+        pairs.append((en_key, zh))
+    exact, head, fuzzy = [], [], []
+    for en, zh in pairs:
+        z = re.sub(r"[\s\-_:：、，,。.（）()\[\]【】]+", "", str(zh or "")).lower()
+        if not z or not en:
+            continue
+        if z == q:
+            exact.append(str(en))
+        elif z.startswith(q):
+            head.append(str(en))
+        elif q in z:
+            fuzzy.append(str(en))
+    out = []
+    for bucket in (exact, head, fuzzy):
+        for en in sorted(bucket, key=len):
+            key = en.strip()
+            if key and key not in out:
+                out.append(key)
+            if len(out) >= limit:
+                return out
+    return out
 
 
 def translate_zh(title: str, timeout: float = 10) -> str:
