@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "245"
+MCL_BUILD = "246"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2168,11 +2168,11 @@ class MCLApp:
 
     # ---------------- 下载中心（进度球 / 完成通知 / 下载面板） ----------------
     def _build_download_overlay(self):
-        """右下角圆形进度球 + 左下角完成通知容器（悬停在主界面之上，不抢焦点）。"""
-        # 右下进度球
-        self._ball = tk.Canvas(self.root, width=84, height=84, bg=BG,
+        """右下角圆形进度球 + 左下角完成通知容器（悬停在主界面之上，不抢焦点）。
+        进度球只在有下载任务时出现，全部结束后自动隐藏。"""
+        # 右下进度球（默认隐藏，refresh 时按任务状态 place / forget）
+        self._ball = tk.Canvas(self.root, width=56, height=56, bg=BG,
                                highlightthickness=0, cursor="hand2")
-        self._ball.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=18)
         self._ball.bind("<Button-1>", lambda e: self.open_download_center())
         # 左下完成通知（初始藏在屏幕外左侧）
         self._toast = tk.Frame(self.root, bg=PANEL, highlightbackground=PANEL2,
@@ -2181,7 +2181,6 @@ class MCLApp:
                                    font=(FONT, 10), padx=14, pady=9, anchor="w")
         self._toast_lbl.pack(fill="x")
         self._toast.place(relx=0, rely=1.0, anchor="sw", x=-340, y=18)
-        self._draw_ball(0.0, False)
 
     def _build_dlcenter_page(self, f):
         head = tk.Frame(f, bg=BG)
@@ -2213,14 +2212,14 @@ class MCLApp:
             from PIL import Image, ImageDraw, ImageFont, ImageTk
         except Exception:  # noqa: BLE001
             return
-        S = 84
-        r = 38
+        S = 56
+        r = 25
         cx = cy = S // 2
         base = PANEL2
         fill = "#3a424e"
         img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=base, outline="#1a1e24", width=2)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=base, outline="#1a1e24", width=1)
         if active:
             prog = Image.new("RGBA", (S, S), (0, 0, 0, 0))
             pd = ImageDraw.Draw(prog)
@@ -2233,8 +2232,8 @@ class MCLApp:
             img.paste(prog, (0, 0), mask)
         # 箭头 ↓
         try:
-            arrow_font = ImageFont.truetype("msyh.ttc", 26)
-            small_font = ImageFont.truetype("msyh.ttc", 11)
+            arrow_font = ImageFont.truetype("msyh.ttc", 18)
+            small_font = ImageFont.truetype("msyh.ttc", 9)
         except Exception:  # noqa: BLE001
             arrow_font = ImageFont.load_default()
             small_font = ImageFont.load_default()
@@ -2242,21 +2241,26 @@ class MCLApp:
         arrow = "↓"
         abbox = d.textbbox((0, 0), arrow, font=arrow_font)
         aw, ah = abbox[2] - abbox[0], abbox[3] - abbox[1]
-        d.text((cx - aw / 2 - abbox[0], cy - ah / 2 - abbox[1] - (4 if active else 0)),
+        d.text((cx - aw / 2 - abbox[0], cy - ah / 2 - abbox[1] - (3 if active else 0)),
                arrow, font=arrow_font, fill=FG)
         if active:
             txt = f"{pct:.0f}%"
             tbox = d.textbbox((0, 0), txt, font=small_font)
             tw = tbox[2] - tbox[0]
-            d.text((cx - tw / 2 - tbox[0], cy + r - 16), txt, font=small_font, fill=FG)
+            d.text((cx - tw / 2 - tbox[0], cy + r - 12), txt, font=small_font, fill=FG)
         self._ball_photo = ImageTk.PhotoImage(img)
         self._ball.delete("all")
         self._ball.create_image(0, 0, anchor="nw", image=self._ball_photo)
 
     def refresh_download_center(self):
-        """进度球与面板列表按任务现状刷新（主线程调用）。"""
+        """进度球与面板列表按任务现状刷新（主线程调用）。
+        有在跑的任务才显示球；全部结束后球自动隐藏。"""
         active = self.dlcenter.active_tasks()
-        self._draw_ball(self.dlcenter.overall_pct(), bool(active))
+        if active:
+            self._draw_ball(self.dlcenter.overall_pct(), True)
+            self._ball.place(relx=1.0, rely=1.0, anchor="se", x=-16, y=16)
+        else:
+            self._ball.place_forget()
         self._render_dlc_list()
 
     def _render_dlc_list(self):
