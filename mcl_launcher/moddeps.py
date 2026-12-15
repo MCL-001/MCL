@@ -113,26 +113,84 @@ def _jar_ids(zf: zipfile.ZipFile):
 
 
 def scan(mods_dir) -> tuple:
-    """扫描 mods 目录，返回 (已装 id 集合, {缺失候选 id: [要求它的模组]}) 的基础数据。
+    """扫描 mods 目录，返回 (已装 id 集合, {候选 id: [(要求它的模组, 版本范围)]})。
 
-    这里只负责收集：installed / required。
+    靠 _relations()/ _jar_mod_versions() 收集，和冲突自检用同一套解析，因此：
+      · jar-in-jar 里打包进来的子模组（Create 6 的 flywheel / ponder、aeronautics 的 simulated）
+        算"已装"，不会再被当成缺前置重复下载一份到 mods 里；
+      · 只收 type=required 且 mandatory 不为 false 的依赖，
+        type=incompatible / optional / discouraged 的条目一律不进补齐清单
+        （以前会把"声明不兼容"的模组当成前置去下载，等于自己往 mods 里塞冲突项）。
     """
     installed, required = set(), {}
     d = Path(mods_dir)
     if not d.is_dir():
         return installed, required
     for jar in sorted(d.glob("*.jar")):
+        if jar.name.startswith(".mcl_dl_"):
+            continue
         try:
             with zipfile.ZipFile(jar) as zf:
-                ids, deps = _jar_ids(zf)
+                installed |= set(_jar_mod_versions(zf).keys())
+                rels = _relations(zf)
         except Exception as e:  # noqa: BLE001
             log.debug("跳过无法读取的模组 %s: %s", jar.name, e)
             continue
-        installed |= ids
-        for dep in deps:
-            if not dep or dep in IGNORED:
+        for owner, kind, target, rng in rels:
+            if kind != "requires" or not target or target == owner:
                 continue
-            required.setdefault(dep, []).append(jar.name)
+            if target in _SKIP_TARGETS or owner in _SKIP_TARGETS:
+                continue
+            required.setdefault(target, []).append((owner, rng))
+    return installed, required
+
+
+_SCAN_FILE = "moddeps_scan.json"
+
+
+def _dir_fingerprint(d: Path) -> str:
+    """mods 目录指纹（文件名+大小+修改时间），没变就不用重新解压每个 jar。"""
+    try:
+        items = []
+        for jar in sorted(d.glob("*.jar")):
+            st = jar.stat()
+            items.append(f"{jar.name}:{st.st_size}:{int(st.st_mtime)}")
+        return hashlib.sha1("|".join(items).encode("utf-8")).hexdigest() if items else ""
+    except OSError:
+        return ""
+
+
+def scan_cached(mods_dir) -> tuple:
+    """scan() 的带缓存版本：mods 目录没动过就直接复用上次结果。
+
+    一次启动只做几十次 stat，不再把每个 jar 都打开解一遍，
+    这样「没有要补的前置」时整段检查几乎瞬间结束。
+    """
+    d = Path(mods_dir)
+    fp = _dir_fingerprint(d)
+    if not fp:
+        return set(), {}
+    p = paths.mcl_dir() / "cache" / _SCAN_FILE
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            c = json.load(f)
+        if isinstance(c, dict) and c.get("fp") == fp:
+            installed = set(c.get("installed") or [])
+            required = {}
+            for k, v in (c.get("required") or {}).items():
+                required[k] = [tuple(x) for x in (v or [])]
+            return installed, required
+    except Exception:  # noqa: BLE001
+        pass
+    installed, required = scan(d)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"fp": fp, "installed": sorted(installed),
+                       "required": {k: [list(x) for x in v] for k, v in required.items()}},
+                      f, ensure_ascii=False)
+    except Exception:  # noqa: BLE001
+        pass
     return installed, required
 
 
@@ -146,17 +204,32 @@ def _verify_mod_id(jar: Path, modid: str) -> bool:
     return modid in ids
 
 
-def _try_install(modid: str, mods_dir: Path, game_versions, loader: str) -> Path:
-    """按 modId 在 Modrinth 找项目并下载，校验通过才落到 mods 目录。"""
+def _try_install(modid: str, mods_dir: Path, game_versions, loader: str, ranges=()) -> Path:
+    """按 modId 在 Modrinth 找项目并下载，校验通过才落到 mods 目录。
+
+    ranges 是要求它的模组声明的版本范围：下到的 jar 里版本号必须落在范围内才算补对，
+    否则继续换候选（以前不看范围，会给「要 4.5.3+」的前置塞个 4.5.2 进去）。
+    """
     hits = []
     try:
         hits = content.modrinth_search(modid, "mod", game_versions=game_versions,
                                        loaders=[loader] if loader else None, limit=12)
     except Exception as e:  # noqa: BLE001
         log.warning("搜索前置 %s 失败: %s", modid, e)
-    # 名字/短名完全对上的排前面，避免"某某附属"抢先
-    hits.sort(key=lambda h: 0 if modid in (str(h.get("slug", "")).lower(),
-                                           str(h.get("title", "")).lower().replace(" ", "-")) else 1)
+    # 短名/标题完全对上的排最前，其余按下载量排，避免"某某附属"抢先
+    low = modid.lower()
+
+    def _rank(h):
+        slug = str(h.get("slug", "")).lower()
+        title = str(h.get("title", "")).lower()
+        exact = 0 if low in (slug, title, title.replace(" ", "-"), title.replace(" ", "")) else 1
+        try:
+            dl = int(h.get("downloads") or 0)
+        except (TypeError, ValueError):
+            dl = 0
+        return (exact, -dl)
+
+    hits.sort(key=_rank)
     tried = 0
     for hit in hits:
         if tried >= MAX_CANDIDATES:
@@ -174,15 +247,28 @@ def _try_install(modid: str, mods_dir: Path, game_versions, loader: str) -> Path
         tmp = mods_dir / (".mcl_dl_" + name)
         try:
             net.download(vinfo["url"], tmp, sha1=vinfo.get("sha1"))
-            if _verify_mod_id(tmp, modid):
-                dest = mods_dir / name
-                if dest.exists():
-                    dest.unlink()
-                tmp.replace(dest)
-                log.info("已补前置 %s -> %s", modid, dest.name)
-                return dest
-            log.info("前置 %s: 候选 %s 里没有该 id，继续找", modid, name)
-            tmp.unlink()
+            if not _verify_mod_id(tmp, modid):
+                log.info("前置 %s: 候选 %s 里没有该 id，继续找", modid, name)
+                tmp.unlink()
+                continue
+            if ranges:
+                got = ""
+                try:
+                    with zipfile.ZipFile(tmp) as zf:
+                        got = str((_jar_mod_versions(zf) or {}).get(modid) or vinfo.get("version_number") or "")
+                except Exception:  # noqa: BLE001
+                    got = str(vinfo.get("version_number") or "")
+                bad = [r for r in ranges if r and not ver_in_range(got, r)]
+                if bad:
+                    log.info("前置 %s: 候选 %s 版本 %s 不满足 %s，换下一个", modid, name, got, bad[0])
+                    tmp.unlink()
+                    continue
+            dest = mods_dir / name
+            if dest.exists():
+                dest.unlink()
+            tmp.replace(dest)
+            log.info("已补前置 %s -> %s", modid, dest.name)
+            return dest
         except Exception as e:  # noqa: BLE001
             log.warning("下载前置 %s 失败(%s): %s", modid, name, e)
             try:
@@ -192,25 +278,102 @@ def _try_install(modid: str, mods_dir: Path, game_versions, loader: str) -> Path
     return None
 
 
+# ------------------------------------------------------------------ 补不上的前置别反复试
+_SKIP_FILE = "moddeps_skip.json"
+# 第 1 次失败 1 天后再试，第 2 次 3 天，之后 7 天；命中缓存的这次直接跳过
+_SKIP_DELAYS = (1, 3, 7)
+
+
+def _skip_path():
+    return paths.mcl_dir() / "cache" / _SKIP_FILE
+
+
+def _load_skip() -> dict:
+    try:
+        with open(_skip_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _save_skip(d: dict):
+    try:
+        p = _skip_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _dep_key(modid: str, mc_version: str, loader: str) -> str:
+    return "|".join((str(mc_version or "*").lower(), str(loader or "*").lower(), modid.lower()))
+
+
+def missing(mods_dir, mc_version: str = "", loader: str = "") -> list:
+    """算一遍"真正缺、且值得去补"的前置：[(modid, [要求它的模组])]，供界面预览用。"""
+    installed, required = scan_cached(mods_dir)
+    skip, now = _load_skip(), time.time()
+    out = []
+    for modid in sorted(required):
+        if modid in installed:
+            continue
+        rec = skip.get(_dep_key(modid, mc_version, loader)) or {}
+        if rec:
+            n = max(1, int(rec.get("n") or 0) or 1)
+            delay = _SKIP_DELAYS[min(n, len(_SKIP_DELAYS)) - 1] * 86400
+            if now - float(rec.get("ts") or 0) < delay:
+                continue
+        out.append((modid, [o for o, _r in (required.get(modid) or [])]))
+    return out
+
+
 def ensure(mods_dir, mc_version: str, loader: str, progress=None) -> list:
     """启动前调用：把缺失的模组前置下载到 mods_dir。返回补上的 modId 列表。"""
     d = Path(mods_dir)
     if not d.is_dir() or not loader:
         return []
-    installed, required = scan(d)
-    missing = [m for m in required if m not in installed]
-    if not missing:
+    installed, required = scan_cached(d)
+    if not required:
         return []
     game_versions = [mc_version] if mc_version else None
-    done = []
-    for i, modid in enumerate(missing):
+    skip, now = _load_skip(), time.time()
+    todo = []
+    for modid in sorted(required):
+        if modid in installed:
+            continue
+        rec = skip.get(_dep_key(modid, mc_version, loader)) or {}
+        n = max(1, int(rec.get("n") or 0) or 1)
+        delay = _SKIP_DELAYS[min(n, len(_SKIP_DELAYS)) - 1] * 86400
+        if rec and now - float(rec.get("ts") or 0) < delay:
+            log.debug("前置 %s 上次没补上（第 %s 次），这次先跳过", modid, rec.get("n"))
+            continue
+        todo.append(modid)
+    if not todo:
+        return []
+    done, changed = [], False
+    for i, modid in enumerate(todo):
         if progress:
-            progress(f"正在补前置 ({i + 1}/{len(missing)})：{modid}")
+            progress(f"正在补前置 ({i + 1}/{len(todo)})：{modid}")
+        key = _dep_key(modid, mc_version, loader)
+        ranges = [r for _o, r in (required.get(modid) or []) if r]
+        got = None
         try:
-            if _try_install(modid, d, game_versions, loader):
-                done.append(modid)
+            got = _try_install(modid, d, game_versions, loader, ranges=ranges)
         except Exception as e:  # noqa: BLE001
             log.warning("补前置 %s 异常: %s", modid, e)
+        if got:
+            done.append(modid)
+            if skip.pop(key, None) is not None:
+                changed = True
+        else:
+            rec = skip.get(key) or {}
+            skip[key] = {"n": int(rec.get("n") or 0) + 1, "ts": now}
+            changed = True
+            log.info("前置 %s 这次没补上，记下推迟重试", modid)
+    if changed:
+        _save_skip(skip)
     if done:
         log.info("本次自动补齐前置: %s", ", ".join(done))
     return done

@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "256"
+MCL_BUILD = "257"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -6051,15 +6051,25 @@ class MCLApp:
             natives = install.ensure_natives(vj, lambda m, d, t: None)
             gdir = game_dir or paths.game_dir()
             # 自动补齐模组前置：mods 里缺前置进游戏必报错，这里启动前补上
+            # 只补「真缺的必装前置」：jar-in-jar 里已打包的、声明不兼容/可选的都不算，
+            # 一个都不缺就直接跳过，不做任何联网搜索
             try:
-                got = moddeps.ensure(
-                    Path(gdir) / "mods",
-                    moddeps.mc_version_of(vj, vid),
-                    moddeps.detect_loader(vj),
-                    progress=lambda m: pd.set_text(m),
-                )
-                if got:
-                    logging.getLogger("mcl.ui").info("启动前自动补齐前置: %s", ", ".join(got))
+                _mc = moddeps.mc_version_of(vj, vid)
+                _ld = moddeps.detect_loader(vj)
+                _miss = moddeps.missing(Path(gdir) / "mods", _mc, _ld)
+                if not _miss:
+                    pd.set_text("前置齐全，跳过补前置")
+                else:
+                    got = moddeps.ensure(
+                        Path(gdir) / "mods",
+                        _mc,
+                        _ld,
+                        progress=lambda m: pd.set_text(m),
+                    )
+                    if got:
+                        logging.getLogger("mcl.ui").info("启动前自动补齐前置: %s", ", ".join(got))
+                    else:
+                        pd.set_text("有 %d 个前置没自动补上，先按现有模组启动" % len(_miss))
             except Exception:  # noqa: BLE001
                 logging.getLogger("mcl.ui").exception("自动补齐前置失败，已忽略")
             # 启动前模组冲突自检：两两声明不兼容、前置版本不符、前置仍缺
