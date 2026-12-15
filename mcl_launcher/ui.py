@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "262"
+MCL_BUILD = "263"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2321,10 +2321,12 @@ class MCLApp:
             tk.Label(top, text=name, bg=PANEL, fg=FG, font=(FONT, 10, "bold"),
                      anchor="w").pack(side="left", fill="x")
             if t.is_active():
-                tk.Button(top, text="×", bg=PANEL, fg=ERR, relief="flat",
-                          activebackground=PANEL2, activeforeground=ERR,
-                          font=(FONT, 12, "bold"), padx=6,
-                          command=lambda x=t: self.dlcenter.cancel(x)).pack(side="right")
+                # 版本下载由外部安装流程驱动，没有后台线程可取消，不显示 × 按钮
+                if getattr(t, "kind", "file") == "file":
+                    tk.Button(top, text="×", bg=PANEL, fg=ERR, relief="flat",
+                              activebackground=PANEL2, activeforeground=ERR,
+                              font=(FONT, 12, "bold"), padx=6,
+                              command=lambda x=t: self.dlcenter.cancel(x)).pack(side="right")
             else:
                 tk.Button(top, text="清除", bg=PANEL, fg=FG_DIM, relief="flat",
                           activebackground=PANEL2, activeforeground=FG,
@@ -2334,7 +2336,11 @@ class MCLApp:
                 bar = ttk.Progressbar(card, maximum=100)
                 bar.pack(fill="x", pady=(8, 4))
                 bar["value"] = t.pct
-                if t.total:
+                if getattr(t, "unit", "bytes") == "count":
+                    info = f"{t.done} / {t.total} · {t.pct:.0f}%"
+                    if getattr(t, "last_msg", ""):
+                        info = f"{t.last_msg}（{info}）"
+                elif t.total:
                     info = f"已下载 {human_size(t.done)} / 共 {human_size(t.total)} · {t.pct:.0f}%"
                 else:
                     info = "下载中…"
@@ -2360,14 +2366,18 @@ class MCLApp:
     # ---------------- 完成通知（左下角滑入滑出，不挡操作） ----------------
     def on_download_settled(self, t):
         if t.state == "done":
-            self.set_status(f"已下载到: {t.dest}")
-            self._queue_toast(f"Mod 下载：{t.name} 成功！")
+            self.set_status(f"已下载到: {t.dest}" if t.dest else f"已完成: {t.name}")
+            prefix = "版本下载" if getattr(t, "kind", "file") == "version" else "Mod 下载"
+            self._queue_toast(f"{prefix}：{t.name} 成功！")
             # 完成的任务不再堆在「下载管理」里占地方：留 1.5 秒让通知条走完就自动清掉
             self.root.after(1500, lambda x=t: self._auto_clear_task(x))
-            self._check_new_mod_conflict(t)
+            if getattr(t, "kind", "file") == "file":
+                self._check_new_mod_conflict(t)
         elif t.state == "error":
             self.set_status(f"下载 {t.name} 失败: {t.err}")
-            messagebox.showerror("下载失败", f"{t.name}\n{t.err}", parent=self._visible_parent())
+            # 版本下载的失败已经由 _download_err 弹过错误框，这里不再重复弹窗
+            if getattr(t, "kind", "file") != "version":
+                messagebox.showerror("下载失败", f"{t.name}\n{t.err}", parent=self._visible_parent())
         elif t.state == "canceled":
             self.set_status(f"已停止下载 {t.name}")
 
@@ -5251,11 +5261,27 @@ class MCLApp:
             pd.close()
             messagebox.showerror("下载失败", f"获取版本信息失败：{e}", parent=self._visible_parent())
             return
-        done = lambda _: self._download_done(pd, f"版本 {vid} 下载完成", goto_loader, vid, silent=True)  # noqa: E731
-        q = run_async(lambda: install.ensure_version(vj, lambda m, d, t: (pd.set_text(m), pd.set(d, t))),
-                      on_done=done,
-                      on_error=lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
-        poll_queue(self.root, q, done, lambda e: self._download_err(pd, f"下载 {vid} 失败", e))
+        # 游戏版本下载也挂进下载中心：右下角进度球同步显示整体进度，
+        # 进度由 install.ensure_version 的回调推进（任务是步骤/条目计数，不是单文件字节）
+        vt = self.dlcenter.start_meta(f"版本 {vid}", note="游戏版本下载")
+
+        def vp(m, d=None, tt=None):
+            pd.set_text(m)
+            if d is not None:
+                pd.set(d, tt or 0)
+            self.dlcenter.update_meta(vt, d or 0, tt or 0, m)
+
+        def v_done(_):
+            self.dlcenter.finish_meta(vt, "done")
+            self._download_done(pd, f"版本 {vid} 下载完成", goto_loader, vid, silent=True)
+
+        def v_err(e):
+            self.dlcenter.finish_meta(vt, "error", e)
+            self._download_err(pd, f"下载 {vid} 失败", e)
+
+        q = run_async(lambda: install.ensure_version(vj, vp),
+                      on_done=v_done, on_error=v_err)
+        poll_queue(self.root, q, v_done, v_err)
 
     def _open_folder(self, path):
         """打开文件夹并在资源管理器里选中刚下载的文件"""

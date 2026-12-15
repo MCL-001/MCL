@@ -22,16 +22,25 @@ _STATE_CANCELED = "canceled"
 
 
 class DlTask:
-    """一条下载任务。"""
+    """一条下载任务。
 
-    def __init__(self, tid, name, url, dest, sha1=None, size=None, note=""):
+    kind="file"：后台线程跑 net.download 的单文件任务（模组 / 资源包等）；
+    kind="version"：由外部流程（install.ensure_version）驱动进度的版本下载，
+    没有后台下载线程，取消按钮也不显示。
+    unit="count" 时 done/total 是条目/步骤计数而不是字节数，列表里不能按大小显示。
+    """
+
+    def __init__(self, tid, name, url="", dest="", sha1=None, size=None, note="",
+                 kind="file", unit="bytes"):
         self.id = tid
         self.name = name
         self.url = url
-        self.dest = Path(dest)
+        self.dest = Path(dest) if str(dest) else None
         self.sha1 = sha1
         self.size = size
         self.note = note
+        self.kind = kind
+        self.unit = unit
         self.state = "pending"
         self.done = 0
         self.total = size or 0
@@ -40,6 +49,7 @@ class DlTask:
         self.cancel_event = threading.Event()
         self.thread = None
         self.last_ui = 0.0
+        self.last_msg = ""
 
     @property
     def pct(self):
@@ -67,6 +77,36 @@ class DownloadCenter:
         t.thread.start()
         self._ui_refresh()
         return t
+
+    # ---------------- 版本下载（外部流程驱动，无后台线程） ----------------
+    def start_meta(self, name, note="", kind="version"):
+        """登记一条由外部流程推进的任务（如下游戏版本）：先挂在下载中心里显示进度球，
+        后续用 update_meta() 推进度、finish_meta() 收尾。"""
+        self._seq += 1
+        t = DlTask(self._seq, name, "", "", note=note, kind=kind, unit="count")
+        self.tasks.append(t)
+        self._ui_refresh()
+        return t
+
+    def update_meta(self, t, done, total, msg=""):
+        if t.state in (_STATE_DONE, _STATE_ERROR, _STATE_CANCELED):
+            return
+        t.state = "downloading"
+        t.done = int(done or 0)
+        t.total = int(total or 0)
+        t.last_msg = str(msg or "")
+        # 节流：和单文件任务一样，UI 刷新最多 200ms 一次
+        if time.time() - t.last_ui >= 0.2:
+            t.last_ui = time.time()
+            self._ui_refresh()
+
+    def finish_meta(self, t, state, err=None):
+        t.state = state
+        t.err = err
+        if state == _STATE_DONE:
+            t.done = t.total or 1
+        self._ui_refresh()
+        self._ui_on_settle(t)
 
     def _run(self, t: DlTask):
         t.state = "downloading"
