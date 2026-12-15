@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "261"
+MCL_BUILD = "262"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -1226,33 +1226,70 @@ class SplashScreen:
     _STALE_SECONDS = 10 * 86400
 
     def _pick_version_type(self, vid):
+        return self._pick_info(vid)[0]
+
+    def _pick_info(self, vid):
+        """(类型, 加载器key, 加载器简称)：版本选择弹窗分组 + 行副标题共用，一次渲染只解析一遍。"""
+        cache = getattr(self, "_pick_info_cache", None)
+        if cache is None:
+            cache = {}
+            self._pick_info_cache = cache
+        if vid in cache:
+            return cache[vid]
         vj = None
         p = paths.versions_dir() / vid / f"{vid}.json"
         try:
             with open(p, "r", encoding="utf-8") as f:
                 vj = json.load(f)
-        except Exception:
+        except Exception:  # noqa: BLE001
             vj = None
+        # 整合包版本/指针版本的 json 里没有库，要合并继承链才能看出它其实是 Forge 版本
         if vj and vj.get("inheritsFrom"):
             try:
                 vj = install.resolve_inherited(vj)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
-        return content.effective_type(vj, vid)
+        loader_key = ""
+        if vj:
+            # NeoForge 也带 net.fabricmc:sponge-mixin，不能再靠裸字符串 "fabric" 判断，
+            # 否则 1.21.1-NeoForge 会被标成 Fabric。统一走 moddeps 的加载器识别。
+            try:
+                loader_key = moddeps.detect_loader(vj) or ""
+            except Exception:  # noqa: BLE001
+                loader_key = ""
+            joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
+            if "neofabric" in joined or "vyskoyenebo" in joined:
+                loader_key = "neofabric"
+        if not loader_key:
+            p0 = content.parse_loader_vid(vid)
+            loader_key = p0[1] if p0 else ""
+        label = ""
+        if loader_key:
+            label = SHORT_LOADER_LABELS.get(loader_key) or self._loader_labels.get(
+                loader_key, loader_key.capitalize())
+        info = (content.effective_type(vj, vid), loader_key, label)
+        cache[vid] = info
+        return info
 
     def _render_version_rows(self):
         for w in self._pick_inner.winfo_children():
             w.destroy()
+        self._pick_info_cache = {}
         dl = self._downloaded_versions()
-        favs, regular, stale, april = [], [], [], []
+        favs, moddable, regular, stale, april = [], [], [], [], []
         now = time.time()
         for vid in dl:
             vs = load_version_settings(vid)
             if vs.get("favorite"):
                 favs.append(vid)
                 continue
-            if self._pick_version_type(vid) == "april":
+            t, loader_key, _lab = self._pick_info(vid)
+            if t == "april":
                 april.append(vid)
+                continue
+            if loader_key:
+                # 带 Forge / NeoForge / Fabric 等加载器的版本单独成一栏，装模组一眼就能找到
+                moddable.append(vid)
                 continue
             lp = vs.get("lastPlay")
             if isinstance(lp, (int, float)) and now - float(lp) > self._STALE_SECONDS:
@@ -1262,6 +1299,7 @@ class SplashScreen:
         any_ = False
         for label, items, open_default in (
             ("收藏夹", favs, True),
+            ("可以装模组的版本", moddable, True),
             ("常规版本", regular, True),
             ("不常用版本（超过 10 天没打开）", stale, False),
             ("愚人节版本", april, False),
@@ -1334,38 +1372,10 @@ class SplashScreen:
 
     def _render_pick_row(self, vid, parent=None):
         parent = parent or self._pick_inner
-        vj = None
-        p = paths.versions_dir() / vid / f"{vid}.json"
         try:
-            with open(p, "r", encoding="utf-8") as f:
-                vj = json.load(f)
+            t, loader_key, loader = self._pick_info(vid)
         except Exception:  # noqa: BLE001
-            pass
-        # 整合包版本/指针版本的 json 里没有库，要合并继承链才能看出它其实是 Forge 版本
-        if vj and vj.get("inheritsFrom"):
-            try:
-                vj = install.resolve_inherited(vj)
-            except Exception:  # noqa: BLE001
-                pass
-        loader = ""
-        loader_key = ""
-        if vj:
-            # NeoForge 也带 net.fabricmc:sponge-mixin，不能再靠裸字符串 "fabric" 判断，
-            # 否则 1.21.1-NeoForge 会被标成 Fabric。统一走 moddeps 的加载器识别。
-            try:
-                loader_key = moddeps.detect_loader(vj) or ""
-            except Exception:  # noqa: BLE001
-                loader_key = ""
-            joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
-            if "neofabric" in joined or "vyskoyenebo" in joined:
-                loader_key = "neofabric"
-            if not loader_key:
-                p0 = content.parse_loader_vid(vid)
-                loader_key = p0[1] if p0 else ""
-            if loader_key:
-                loader = SHORT_LOADER_LABELS.get(loader_key) or self._loader_labels.get(
-                    loader_key, loader_key.capitalize())
-        t = content.effective_type(vj, vid)
+            t, loader_key, loader = "release", "", ""
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
                   "old_alpha": "远古版(alpha)", "april": "愚人节版"}.get(t, str(t))
         sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
