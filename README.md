@@ -1,8 +1,8 @@
 # MCL · MineCraftLauncher
 
-一个轻量的 Minecraft 启动器（Windows / Python 3.9+），面向低配机器：单文件 exe、启动快、内存占用低，交互与信息密度对齐 PCL2。
+一个轻量的 Minecraft 启动器（Windows / macOS / Linux，Python 3.9+），面向低配机器：单文件、启动快、内存占用低，交互与信息密度对齐 PCL2。
 
-**当前版本：正式版 1.0.01.00-Beta_version2（构建 233）**
+**当前版本：正式版 1.0.01.00（构建 265）**
 
 ## 功能
 
@@ -17,6 +17,7 @@
 - **内存自动分配**：按物理内存推荐
 - **登录**：离线 / 微软正版 / LittleSkin 第三方
 - **版本隔离**：每个版本独立 `versions/<id>` 目录，互不污染
+- **内置 MCP 服务**：设置页可开启本地（127.0.0.1）MCP HTTP 接口，Claude Desktop / Cursor 等工具可直接搜索、下载模组 / 资源包 / 光影，查看本地实例与版本清单
 
 ## 运行（源码）
 
@@ -27,18 +28,17 @@ python mcl_entry.py
 
 `Pillow` 只用于解码项目图标（含 WebP），不装也能跑，只是内容页不显示封面图。
 
-## 打包成单文件 exe
+## 打包
+
+本地打包（Windows）：
 
 ```bash
-pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --noconsole --name MCL --icon MCL.ico ^
-  --hidden-import PIL.Image --hidden-import PIL.ImageTk --hidden-import PIL._imaging ^
-  --hidden-import PIL.WebPImagePlugin --hidden-import PIL.JpegImagePlugin ^
-  --hidden-import PIL.PngImagePlugin --hidden-import encodings.idna ^
-  mcl_entry.py
+pip install -r requirements.txt pyinstaller
+pyinstaller MCL.spec --noconfirm --clean
 ```
 
-`encodings.idna` 必须显式带上，否则打包版下载 Mojang 版本清单会报 `unknown encoding: idna`。
+跨平台发布由 GitHub Actions 完成：推送 `v*` 标签后，工作流在 Windows / macOS / Linux
+三个 runner 上分别用 `MCL.spec` 打包，并把产物挂载到对应 Release；推送到 `main` 则跑编译校验。
 
 ## 目录
 
@@ -56,6 +56,8 @@ mcl_launcher/
   java.py             JDK 扫描与匹配
   auth.py             离线 / 微软 / LittleSkin 登录
   content.py          CurseForge + Modrinth 搜索、详情、文件列表
+  mcp_server.py       内置 MCP 本地 HTTP 服务（外部 AI 工具调用）
+  oscompat.py        跨平台兼容层（系统 / 架构 / 内存 / 打开目录）
   selftest.py         自检
 make_icon.py          生成 MCL.ico
 MCL.ico               程序图标

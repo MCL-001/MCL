@@ -18,7 +18,7 @@ from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simple
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
-from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, moddeps, net, paths, skin
+from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, mcp_server, moddeps, net, oscompat, paths, skin
 from .download_center import DownloadCenter
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
@@ -84,8 +84,8 @@ def _is_hex_color(s: str) -> bool:
     return bool(re.fullmatch(r"#[0-9a-fA-F]{6}", str(s or "")))
 
 FONT = "Microsoft YaHei UI"
-MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "264"
+MCL_VERSION = "1.0.01.00"   # 对外版本号（正式版；latest 发布一律不带 Beta 标记）
+MCL_BUILD = "265"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -1949,7 +1949,7 @@ class UpdateDialog:
         url = self.info.get("download_url") or self.info.get("html_url") or ""
         try:
             if url and os.path.exists(url):
-                os.startfile(url)  # 本地路径的更新包直接打开
+                oscompat.open_path(url)  # 本地路径的更新包直接打开
             elif url:
                 webbrowser.open(url)
         except Exception:  # noqa: BLE001
@@ -3099,7 +3099,7 @@ class MCLApp:
         proc = None
         if cmd:
             proc = subprocess.run(cmd, timeout=900, capture_output=True, text=True,
-                                  creationflags=0x08000000)  # CREATE_NO_WINDOW
+                                  **oscompat.hidden_kwargs())
         if proc is not None and proc.returncode != 0:
             tail = (proc.stdout or "")[-300:] + (proc.stderr or "")[-300:]
             raise RuntimeError(f"安装失败（退出码 {proc.returncode}）：{tail}")
@@ -3504,7 +3504,7 @@ class MCLApp:
         if not inst or not inst.get("dir"):
             return
         try:
-            os.startfile(str(inst["dir"]))
+            oscompat.open_path(str(inst["dir"]))
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("错误", f"打不开文件夹：{e}", parent=self._visible_parent())
 
@@ -3735,6 +3735,28 @@ class MCLApp:
         self.page_spin.bind("<FocusOut>", self._page_spin_save)
         tk.Label(prow, text="下载列表总共显示多少页（128~4096 页），每页最多显示 20 条",
                  font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        # MCP 服务器（供外部 AI / vibe-coding 工具调用搜索、下载等功能）
+        lf_mcp = tk.LabelFrame(frm, text="MCP 服务器（供外部 AI 工具调用搜索 / 下载）", bg=BG, fg=ACCENT)
+        lf_mcp.pack(fill="x", pady=(0, 12))
+        self.mcp_var = tk.BooleanVar(value=bool(self.cfg.get("mcpEnabled", False)))
+        mrow = tk.Frame(lf_mcp, bg=BG)
+        mrow.pack(anchor="w", pady=2)
+        ttk.Checkbutton(mrow, text="启用内置 MCP 服务", variable=self.mcp_var,
+                        command=self._mcp_toggle).pack(side="left")
+        self.mcp_status = tk.Label(mrow, text="", font=(FONT, 9), fg=FG_DIM, bg=BG)
+        self.mcp_status.pack(side="left", padx=(12, 0))
+        mprow = tk.Frame(lf_mcp, bg=BG)
+        mprow.pack(anchor="w", pady=2)
+        tk.Label(mprow, text="端口:", font=(FONT, 9), fg=FG, bg=BG).pack(side="left")
+        self.mcp_port_var = tk.StringVar(value=str(mcp_server.configured_port()))
+        ttk.Entry(mprow, textvariable=self.mcp_port_var, width=8, font=(FONT, 9)).pack(side="left", padx=(6, 6))
+        self.mcp_url_var = tk.StringVar()
+        ttk.Button(mprow, text="复制连接地址", command=self._mcp_copy_url).pack(side="left", padx=(6, 0))
+        tk.Label(lf_mcp, text="仅监听 127.0.0.1，不对外网开放；在 Claude Desktop / Cursor 等工具的 MCP 配置里填入下方地址，\n"
+                             "即可搜索 / 下载模组、整合包、数据包、资源包、光影，查看本地实例与游戏版本清单。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=640).pack(anchor="w", pady=(4, 0))
+        self._mcp_autostart()
+
         # 工具
         lf5 = tk.LabelFrame(frm, text="工具", bg=BG, fg=ACCENT)
         lf5.pack(fill="x")
@@ -5285,18 +5307,7 @@ class MCLApp:
 
     def _open_folder(self, path):
         """打开文件夹并在资源管理器里选中刚下载的文件"""
-        try:
-            p = str(path)
-            if os.path.isfile(p):
-                import subprocess
-                subprocess.Popen(["explorer", "/select,", p])
-                return True
-            if os.path.isdir(p):
-                os.startfile(p)
-                return True
-        except Exception:  # noqa: BLE001
-            pass
-        return False
+        return oscompat.reveal(path)
 
     def _download_done(self, pd, msg, goto_loader=False, vid=None, open_dir=None, open_file=None, silent=False):
         try:
@@ -6547,6 +6558,10 @@ class MCLApp:
             pass
         self.cfg.set("jvmArgs", self.jvm_entry.get().strip())
         self.cfg.set("resolution", self.res_entry.get().strip())
+        try:
+            self.cfg.set("mcpPort", int(self.mcp_port_var.get()))
+        except ValueError:
+            pass
         for key, e in self.setting_entries.items():
             self.cfg.set(key, e.get().strip())
         gd = getattr(self, "game_dir_var", None)
@@ -6570,7 +6585,7 @@ class MCLApp:
         poll_queue(self.root, q, self._manifest_loaded, self._manifest_err)
 
     def open_game_dir(self):
-        os.startfile(str(paths.game_dir()))
+        oscompat.open_path(str(paths.game_dir()))
 
     def _browse_game_dir(self):
         d = filedialog.askdirectory(title="选择游戏目录（下载/运行 .minecraft 的位置）")
@@ -6578,7 +6593,59 @@ class MCLApp:
             self.game_dir_var.set(d)
 
     def open_mcl_dir(self):
-        os.startfile(str(paths.mcl_dir()))
+        oscompat.open_path(str(paths.mcl_dir()))
+
+    def _mcp_refresh_status(self):
+        s = mcp_server.instance()
+        if s.is_running():
+            self.mcp_status.configure(text=f"运行中 · 端口 {s.port}", fg=ACCENT)
+            self.mcp_url_var.set(f"http://127.0.0.1:{s.port}/mcp")
+        else:
+            self.mcp_status.configure(text="已停止", fg=FG_DIM)
+            self.mcp_url_var.set("")
+
+    def _mcp_autostart(self):
+        if not bool(self.cfg.get("mcpEnabled", False)):
+            return
+        try:
+            mcp_server.instance().start(mcp_server.configured_port())
+        except Exception:  # noqa: BLE001
+            log.exception("MCP 自启动失败")
+        self._mcp_refresh_status()
+
+    def _mcp_toggle(self):
+        s = mcp_server.instance()
+        if self.mcp_var.get():
+            try:
+                port = int(self.mcp_port_var.get())
+                if not (1024 <= port <= 65535):
+                    raise ValueError("端口超出范围")
+            except ValueError:
+                messagebox.showwarning("端口无效", "MCP 端口需为 1024~65535 的数字", parent=self._visible_parent())
+                self.mcp_var.set(False)
+                return
+            try:
+                s.start(port)
+                self.cfg.set("mcpEnabled", True)
+                self.cfg.set("mcpPort", port)
+                self.cfg.save()
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror("MCP 启动失败", f"端口 {port} 可能被占用：{e}", parent=self._visible_parent())
+                self.mcp_var.set(False)
+        else:
+            s.stop()
+            self.cfg.set("mcpEnabled", False)
+            self.cfg.save()
+        self._mcp_refresh_status()
+
+    def _mcp_copy_url(self):
+        url = self.mcp_url_var.get()
+        if not url:
+            messagebox.showinfo("MCP 未运行", "请先勾选「启用内置 MCP 服务」", parent=self._visible_parent())
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(url)
+        messagebox.showinfo("已复制", f"MCP 地址：{url}", parent=self._visible_parent())
 
     def _refresh_statuses(self):
         for key, _ in VERSION_TABS:
@@ -6815,7 +6882,7 @@ class VersionSettings:
         self._row(tab)
         tk.Label(tab, text="快捷方式", font=(FONT, 11, "bold"), fg=ACCENT, bg=PANEL).pack(anchor="w", padx=16, pady=(10, 2))
         r = self._row(tab)
-        tk.Button(r, text="版本文件夹", command=lambda: os.startfile(str(self._game_dir() if gd else paths.versions_dir() / self.vid)), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=(16, 8), pady=4)
+        tk.Button(r, text="版本文件夹", command=lambda: oscompat.open_path(str(self._game_dir() if gd else paths.versions_dir() / self.vid)), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=(16, 8), pady=4)
         tk.Button(r, text="存档文件夹", command=lambda: self._open_sub("saves"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
         tk.Button(r, text="截图文件夹", command=lambda: self._open_sub("screenshots"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
         tk.Button(r, text="Mods文件夹", command=lambda: self._open_sub("mods"), bg=PANEL2, fg=FG, relief="flat", padx=10).pack(side="left", padx=8, pady=4)
@@ -6831,7 +6898,7 @@ class VersionSettings:
     def _open_sub(self, sub):
         d = self._game_dir() / sub
         d.mkdir(parents=True, exist_ok=True)
-        os.startfile(str(d))
+        oscompat.open_path(str(d))
 
     def _rename(self):
         new = simpledialog.askstring("修改版本名", "输入新版本名（将重命名版本文件夹，存档随目录一起移动）：",
@@ -7015,8 +7082,10 @@ class VersionSettings:
         ttk.Button(r, text="保存设置", command=self._save_version_settings).pack(side="left", padx=(16, 8), pady=10)
 
     def _browse_java(self):
-        f = filedialog.askopenfilename(parent=self.top, title="选择 java.exe",
-                                       filetypes=[("Java 可执行文件", "*.exe")])
+        exe_name = oscompat.java_exe("java")
+        f = filedialog.askopenfilename(
+            parent=self.top, title="选择 " + exe_name,
+            filetypes=[("Java 可执行文件", "*.exe" if oscompat.IS_WINDOWS else exe_name)])
         if f:
             self._java_entry.delete(0, "end")
             self._java_entry.insert(0, f)
@@ -7145,7 +7214,7 @@ class VersionSettings:
             if key == "servers":
                 return "servers.dat" if (gd / "servers.dat").is_file() else "没有服务器列表"
             if key == "launcher":
-                return "MCL.exe"
+                return "MCL" + (".exe" if oscompat.IS_WINDOWS else "")
             if key == "body":
                 return f"本版本 · {self.vid}"
             if key == "vcfg":
@@ -7474,7 +7543,7 @@ class VersionSettings:
         vj = self._version_json() or {}
         gd = self._game_dir()
         vdir = paths.versions_dir() / self.vid
-        exe = sys.executable if getattr(sys, "frozen", False) and str(sys.executable).lower().endswith(".exe") else None
+        exe = sys.executable if getattr(sys, "frozen", False) else None
         pd.set_text("正在收集要导出的文件…")
         files, note = content.collect_export(self.vid, gd, vdir, opts, launcher_exe=exe)
         meta = {"formatVersion": 1, "game": "minecraft", "versionId": pack_ver or "1.0.0",
@@ -8240,14 +8309,14 @@ class ContentDetail:
         if self.source == "curseforge":
             cf_url = d.get("url") or f"https://www.curseforge.com/minecraft/mc-mods/{slug}"
             ttk.Button(btns, text="转到 CurseForge",
-                       command=lambda: (os.startfile(cf_url) if cf_url else None)).pack(side="left", padx=(0, 8))
+                       command=lambda: (webbrowser.open(cf_url) if cf_url else None)).pack(side="left", padx=(0, 8))
         else:
             ptype = d.get("project_type") or self.hit.get("project_type", "mod")
             mr_url = f"https://modrinth.com/{ptype}/{slug}" if slug else ""
             ttk.Button(btns, text="转到 Modrinth",
-                       command=lambda: (os.startfile(mr_url) if mr_url else None)).pack(side="left", padx=(0, 8))
+                       command=lambda: (webbrowser.open(mr_url) if mr_url else None)).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="转到 MC 百科",
-                   command=lambda: os.startfile("https://www.mcmod.cn/?key=" + _urllib_quote(ttl))).pack(side="left", padx=(0, 8))
+                   command=lambda: webbrowser.open("https://www.mcmod.cn/?key=" + _urllib_quote(ttl))).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="复制名称", command=lambda: self._copy_name(ttl)).pack(side="left")
 
         info = tk.Frame(top, bg=BG)
@@ -8277,7 +8346,7 @@ class ContentDetail:
             for u in shots[:3]:
                 lb = tk.Label(shotf, text="", bg=PANEL2, width=18, height=7, cursor="hand2")
                 lb.pack(side="left", padx=(0, 8))
-                lb.bind("<Button-1>", lambda e, uu=u: (os.startfile(uu) if uu else None))
+                lb.bind("<Button-1>", lambda e, uu=u: (webbrowser.open(uu) if uu else None))
                 self._load_shot(u, lb)
 
         # 前置资源不再放在页面上方，改成展开某个版本长条时显示该版本自己的前置

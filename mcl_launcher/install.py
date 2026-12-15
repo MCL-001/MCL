@@ -12,12 +12,12 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
-from . import net, paths
+from . import net, oscompat, paths
 
 log = logging.getLogger("mcl.install")
 
-OS_NAME = "windows"
-ARCH = "x86_64"
+OS_NAME = oscompat.OS_NAME
+ARCH = oscompat.ARCH
 BMCL = "https://bmclapi2.bangbang93.com"
 
 
@@ -52,13 +52,26 @@ def _gaid(lib: dict) -> str:
     return f"{base}:{cls}" if cls else base
 
 
+def _classifier_os_ok(cls: str) -> bool:
+    """classifier（如 natives-windows-64 / natives-macos-arm64）是否匹配本机系统。"""
+    low = cls.lower()
+    if "windows" in low:
+        return oscompat.IS_WINDOWS
+    if "osx" in low or "macos" in low or low.endswith("-mac"):
+        return oscompat.IS_MAC
+    if "linux" in low:
+        return oscompat.IS_LINUX
+    return True
+
+
 def _classifier_arch_ok(name: str) -> bool:
-    """按 classifier 里的架构筛掉不匹配的原生库：
-    本机 x86_64 只留 natives-windows（64 位），arm64 / 32 位 x86 的 natives 不进 classpath。"""
+    """按 classifier 筛掉不匹配的原生库：本机架构只留对应 natives，跨系统 / 跨架构的不进 classpath。"""
     parts = name.split(":")
     cls = parts[3] if len(parts) > 3 else ""
     if not cls:
         return True
+    if not _classifier_os_ok(cls):
+        return False
     if "arm64" in cls or "aarch64" in cls:
         return ARCH == "aarch64"
     if cls.endswith("-x86"):
@@ -535,10 +548,11 @@ def ensure_natives(vj: dict, progress=None) -> Path:
     count = 0
     for lib in vj.get("libraries", []):
         natives = lib.get("natives") or {}
-        cls = natives.get("windows")
+        cls = natives.get(OS_NAME)
         if not cls:
             continue
-        cls = cls.replace("${arch}", "x86_64")
+        arch_token = {"x86_64": "64", "aarch64": "arm64", "x86": "32"}.get(ARCH, ARCH)
+        cls = cls.replace("${arch}", arch_token)
         classifiers = (lib.get("downloads") or {}).get("classifiers") or {}
         art = classifiers.get(cls)
         if not art:

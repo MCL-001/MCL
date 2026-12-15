@@ -39,6 +39,8 @@ def main():
     args = ap.parse_args()
 
     version, build = read_version_and_build()
+    # latest 发布一律不出现 Beta 标记：版本串里若残留 Beta/预览后缀，一律剥掉
+    version = re.sub(r"[-_ ]?beta.*$", "", version, flags=re.I).strip("-_. ")
     body = args.body.strip()
     if not body:
         path = os.path.join(HERE, "CHANGELOG.txt")

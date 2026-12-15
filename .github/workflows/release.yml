@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            pkg: zip
+            asset: MCL-windows-x86_64.zip
+          - os: macos-latest
+            pkg: tgz
+            asset: MCL-macos.tar.gz
+          - os: ubuntu-latest
+            pkg: tgz
+            asset: MCL-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Ubuntu 安装 tkinter 依赖
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+      - name: 安装打包工具
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+      - name: PyInstaller 打包
+        run: pyinstaller MCL.spec --noconfirm --clean
+      - name: 打包 Windows 产物（zip）
+        if: matrix.pkg == 'zip'
+        shell: pwsh
+        run: |
+          Copy-Item MCL.ico dist\MCL.ico
+          Compress-Archive -Path dist\MCL.exe,dist\MCL.ico -DestinationPath ${{ matrix.asset }} -Force
+      - name: 打包 macOS / Linux 产物（tar.gz）
+        if: matrix.pkg == 'tgz'
+        run: tar -czf ${{ matrix.asset }} -C dist MCL
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: 创建 / 更新 Release 并挂载产物
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          body_path: CHANGELOG.txt
+          generate_release_notes: false
+          prerelease: false

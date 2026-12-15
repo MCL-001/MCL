@@ -194,8 +194,14 @@ _LOCK_FILE = None  # noqa: F841
 
 
 def _apply_app_icon(root):
-    """窗口/任务栏图标：优先 exe 旁边的 MCL.ico，再退回 MCL\icons\MCL.ico。"""
+    """窗口/任务栏图标：优先 exe 旁边的 MCL.ico，再退回 MCL\icons\MCL.ico。
+
+    .ico 只在 Windows 的 tkinter 上受支持；macOS / Linux 跳过，避免启动报错。
+    """
     try:
+        from . import oscompat
+        if not oscompat.IS_WINDOWS:
+            return
         import sys
         from pathlib import Path
 

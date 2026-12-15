@@ -20,10 +20,11 @@ import zipfile
 log = logging.getLogger("mcl.integrity")
 
 SNAPSHOT_NAME = "source_snapshot.zip"
+# Windows 下 Git 的常见安装位置；macOS / Linux 一般靠 PATH 里的 git。
 GIT_CANDIDATES = (
-    r"C:\Program Files\Git\cmd\git.exe",
-    r"C:\Program Files (x86)\Git\cmd\git.exe",
-    r"C:\Program Files\Git\bin\git.exe",
+    (r"C:\Program Files\Git\cmd\git.exe", r"C:\Program Files (x86)\Git\cmd\git.exe",
+     r"C:\Program Files\Git\bin\git.exe")
+    if os.name == "nt" else ()
 )
 
 
@@ -101,16 +102,9 @@ def _git_exe():
 
 def _hidden_kwargs():
     """让子进程不弹黑窗（cmd/git 在窗口化进程里默认会闪一个控制台窗口）。"""
-    kw = {}
+    from . import oscompat
+    kw = oscompat.hidden_kwargs()
     if os.name == "nt":
-        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        try:
-            si = subprocess.STARTUPINFO()
-            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            si.wShowWindow = 0  # SW_HIDE
-            kw["startupinfo"] = si
-        except Exception:  # noqa: BLE001
-            pass
         kw["stdin"] = subprocess.DEVNULL
     return kw
 

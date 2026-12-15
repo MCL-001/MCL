@@ -4,7 +4,7 @@ import json
 import logging
 import time
 
-from . import content, install, java, manifest as mf, net, paths
+from . import content, install, java, manifest as mf, net, oscompat, paths
 
 log = logging.getLogger("mcl.selftest")
 
@@ -65,7 +65,7 @@ def run() -> int:
         _report(out, f"[9] 离线账号 Steve uuid={acc['uuid']}")
 
         # 9. 启动命令构建(不实际运行)
-        cmd = install.build_command(vj, acc, "java.exe", 4096, paths.game_dir() / "natives_test",
+        cmd = install.build_command(vj, acc, oscompat.java_exe("java"), 4096, paths.game_dir() / "natives_test",
                                     extra_jvm="", game_dir=str(paths.game_dir()),
                                     resolution="", ms_client_id="c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb")
         _report(out, f"[10] 启动命令: {len(cmd)} 段, 开头={cmd[:4]} 含--username={'--username' in cmd}")

@@ -92,7 +92,7 @@ def download_url_of(release):
 
 
 def build_of_release(release):
-    """从 Release 名字/说明里抠构建号，例如「MCL 1.0.01.00-Beta_version2（构建 233）」→ 233。"""
+    """从 Release 名字/说明里抠构建号，例如「MCL 1.0.01.00（构建 265）」→ 265。"""
     if not isinstance(release, dict):
         return 0
     for field in ("name", "body", "tag_name"):

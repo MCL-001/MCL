@@ -355,6 +355,31 @@ def _download_once(url: str, dest: Path, tmp: Path, sha1: str = None, progress=N
 
 
 def extract_zip(zip_path: Path, dest: Path, excludes=("META-INF",), strip_top=True) -> None:
+    import tarfile
+
+    dest = Path(dest)
+    name = str(zip_path).lower()
+    if name.endswith(".tar.gz") or name.endswith(".tgz"):
+        with tarfile.open(zip_path, "r:gz") as tf:
+            for m in tf.getmembers():
+                if not m.isfile():
+                    continue
+                parts = m.name.split("/")
+                if strip_top:
+                    parts = parts[1:] if len(parts) > 1 else []
+                if not parts:
+                    continue
+                if any(part in excludes for part in parts):
+                    continue
+                out = dest.joinpath(*parts)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(m)
+                if src is None:
+                    continue
+                with src, open(out, "wb") as dst:
+                    dst.write(src.read())
+        return
+
     import zipfile
 
     dest = Path(dest)

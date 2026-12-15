@@ -13,7 +13,7 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
-from . import net, paths
+from . import net, oscompat, paths
 
 log = logging.getLogger("mcl.content")
 
@@ -601,17 +601,28 @@ EXPORT_DEFAULT_ON = {"body", "vcfg", "mods", "mods_off", "modcfg", "resourcepack
 
 
 def _rar_tool():
-    for p in (r"C:\Program Files\WinRAR\Rar.exe", r"C:\Program Files (x86)\WinRAR\Rar.exe"):
-        if Path(p).is_file():
-            return p
+    import shutil
+    w = shutil.which("rar") or shutil.which("Rar")
+    if w:
+        return w
+    if oscompat.IS_WINDOWS:
+        for p in (r"C:\Program Files\WinRAR\Rar.exe", r"C:\Program Files (x86)\WinRAR\Rar.exe"):
+            if Path(p).is_file():
+                return p
     return None
 
 
 def _extract_tool():
-    for p in (r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe",
-              r"C:\Program Files\WinRAR\UnRAR.exe", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"):
-        if Path(p).is_file():
-            return p
+    import shutil
+    for name in ("7z", "7za", "unrar", "UnRAR"):
+        w = shutil.which(name)
+        if w:
+            return w
+    if oscompat.IS_WINDOWS:
+        for p in (r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe",
+                  r"C:\Program Files\WinRAR\UnRAR.exe", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"):
+            if Path(p).is_file():
+                return p
     return None
 
 
@@ -694,7 +705,8 @@ def collect_export(vid, game_dir, version_dir, opts, launcher_exe=None):
         if p.is_file():
             files.append((p, "servers.dat"))
     if opts.get("launcher") and launcher_exe and Path(launcher_exe).is_file():
-        files.append((Path(launcher_exe), "MCL.exe"))
+        arc_name = "MCL" + (".exe" if oscompat.IS_WINDOWS else "")
+        files.append((Path(launcher_exe), arc_name))
     if not files:
         note.append("没有可导出的文件")
     return files, note

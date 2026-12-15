@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """MCL 启动器 - Java/JDK 管理"""
-import ctypes
 import logging
 import re
 from pathlib import Path
 
-from . import net, paths
+from . import net, oscompat, paths
 
 log = logging.getLogger("mcl.java")
 
@@ -13,8 +12,8 @@ log = logging.getLogger("mcl.java")
 SUPPORTED_JDK = [8, 17, 21, 25]
 
 TUNA_ADOPTIUM = "https://mirrors.tuna.tsinghua.edu.cn/Adoptium/{ver}/jdk/x64/windows/"
-ADOPTIUM_API = "https://api.adoptium.net/v3/binary/latest/{ver}/ga/windows/x64/jdk/hotspot/normal/eclipse"
-# Azul Zulu 元数据接口（国内可直连，cdn.azul.com 实测可下载）
+ADOPTIUM_API = ("https://api.adoptium.net/v3/binary/latest/{ver}/ga/{os}/{arch}/jdk/hotspot/normal/eclipse")
+# Azul Zulu 元数据接口（国内可直连，cdn.azul.com 实测可下载；仅 Windows 主源）
 AZUL_API = ("https://api.azul.com/metadata/v1/zulu/packages/"
             "?java_version={ver}&os=windows&arch=x64&java_package_type=jdk"
             "&archive_type=zip&release_status=ga&page=1&page_size=40")
@@ -25,12 +24,13 @@ def is_installed(ver: int) -> bool:
 
 
 def find_java(ver: int):
-    """在 MCL/JDK/JDK<ver> 下找 java.exe。"""
+    """在 MCL/JDK/JDK<ver> 下找 java 可执行文件（Windows 为 java.exe）。"""
     root = paths.jdk_home(ver)
     if not root.exists():
         return None
+    exe = oscompat.java_exe("java")
     try:
-        for p in root.rglob("java.exe"):
+        for p in root.rglob(exe):
             return str(p)
     except OSError:
         pass
@@ -64,10 +64,16 @@ def pick_latest_zip(zips):
 
 
 def validate_zip(path: Path) -> bool:
-    """校验 zip 完整性（逐文件 CRC 检查）。"""
+    """校验压缩包完整性（zip 逐文件 CRC；tar.gz 试读一遍）。"""
+    import tarfile
     import zipfile
 
     try:
+        low = str(path).lower()
+        if low.endswith(".tar.gz") or low.endswith(".tgz"):
+            with tarfile.open(path, "r:gz") as tf:
+                tf.getmembers()
+            return True
         if not zipfile.is_zipfile(path):
             return False
         with zipfile.ZipFile(path) as z:
@@ -113,7 +119,17 @@ def list_azul_zips(ver: int, timeout: float = 25, retries: int = 2):
 
 
 def resolve_jdk_url(ver: int):
-    """按可用性依次选源，返回 (url, 源名称)。Azul 为主源，TUNA / Adoptium 官方为备源。"""
+    """按可用性依次选源，返回 (url, 源名称)。
+
+    Windows：Azul Zulu 主源，TUNA / Adoptium 官方备源；
+    macOS / Linux：直接走 Adoptium 官方 API（按当前系统与架构出包）。
+    """
+    adoptium = ADOPTIUM_API.format(
+        ver=ver, os=oscompat.adoptium_os(), arch=oscompat.adoptium_arch())
+
+    if not oscompat.IS_WINDOWS:
+        return adoptium, "Adoptium 官方"
+
     try:
         pool = list_azul_zips(ver)
         if pool:
@@ -131,7 +147,7 @@ def resolve_jdk_url(ver: int):
     except Exception as e:  # noqa: BLE001
         log.warning("TUNA 镜像不可用: %s", e)
 
-    return ADOPTIUM_API.format(ver=ver), "Adoptium 官方"
+    return adoptium, "Adoptium 官方"
 
 
 def download_jdk(ver: int, progress=None) -> Path:
@@ -142,7 +158,8 @@ def download_jdk(ver: int, progress=None) -> Path:
 
     dest_home = paths.jdk_home(ver)
     dest_home.mkdir(parents=True, exist_ok=True)
-    zip_path = paths.jdk_dir() / f"_tmp_jdk{ver}.zip"
+    archive_suffix = ".zip" if oscompat.IS_WINDOWS else ".tar.gz"
+    zip_path = paths.jdk_dir() / f"_tmp_jdk{ver}{archive_suffix}"
     part_path = zip_path.with_suffix(zip_path.suffix + ".part")
 
     if progress:
@@ -189,31 +206,12 @@ def download_jdk(ver: int, progress=None) -> Path:
 
     exe = find_java(ver)
     if not exe:
-        raise RuntimeError(f"JDK{ver} 解压后未找到 java.exe")
+        raise RuntimeError(f"JDK{ver} 解压后未找到 {oscompat.java_exe('java')}")
     return Path(exe)
 
 
 def total_ram_mb() -> int:
-    try:
-        class MEMORYSTATUSEX(ctypes.Structure):
-            _fields_ = [
-                ("dwLength", ctypes.c_ulong),
-                ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong),
-                ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong),
-                ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong),
-                ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]
-        m = MEMORYSTATUSEX()
-        m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
-            return int(m.ullTotalPhys // (1024 * 1024))
-    except Exception:  # noqa: BLE001
-        pass
-    return 8192
+    return oscompat.physical_memory_mb()
 
 
 def auto_memory_mb(total_mb: int = None) -> int:
