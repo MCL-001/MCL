@@ -1190,9 +1190,17 @@ def effective_type(vj, vid=""):
 
     MCL 早期下载预发布版本时把 json 的 type 写成了 release，结果列表里
     26.4-pre-2 这类版本还是草方块图标、还显示「正式版」。这里以版本号为准做纠正。
+    愚人节版本（3D Shareware v1.34 / 20w14infinite 这类）json 里 type 是 snapshot，
+    也要按 manifest 的愚人节清单认出来，不能标成预览版。
     """
     t = str((vj or {}).get("type") or "").strip()
     name = str(vid or (vj or {}).get("id") or "").strip()
+    try:
+        from . import manifest
+        if manifest.is_april_fools({"id": name}):
+            return "april"
+    except Exception:  # noqa: BLE001
+        pass
     if _APRIL_RE.search(name):
         return "april"
     if _PRE_RE.search(name):

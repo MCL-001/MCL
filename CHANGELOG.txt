@@ -1,3 +1,15 @@
+构建 261 更新说明
+================
+
+1. 愚人节版本不再被标成「预览版」
+   · 3D Shareware v1.34、20w14infinite、24w14potato 这类愚人节包，
+     官方 json 里的 type 写的是 snapshot，以前只按名字里的 april/fool 关键词判断，
+     认不出它们，设置页概览就显示成「预览版（原版）」
+   · 现在本地版本类型判断也走 manifest 里的愚人节清单和提示词
+     （shareware / potato / craftmine / oneblock / infinite / RV-Pre 等），
+     3D Shareware v1.34 正确归到「愚人节版」，版本选择弹窗里也会进愚人节分组
+   · 普通快照（26.4-pre-2、26.4-snapshot-10）和正式版不受影响
+
 构建 260 更新说明
 ================
 
