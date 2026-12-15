@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "259"
+MCL_BUILD = "260"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -8491,21 +8491,25 @@ class ContentDetail:
         gv = k[2]
         order = self._LOADER_ORDER.index(lk) if lk in self._LOADER_ORDER else 99
         numeric = bool(re.match(r"^\d", str(gv)))
-        return (order, 0 if numeric else 1, self._gv_desc(gv))
+        # 和 PCL2 一样：先按游戏版本从新到旧，同一版本里再按 加载器 顺序
+        # （NeoForge 1.21.11 / Fabric 1.21.11 / NeoForge 1.21.5……这样交错着排）
+        return (0 if numeric else 1, self._gv_desc(gv), order)
 
     def _render_loader_bars(self, parent, vers, gname):
             """按「加载器 + 精确游戏版本」铺顶层长条：Fabric 1.17.1 / Fabric 1.17……
             一个文件支持多个小版本时，每个小版本里都列出来，不丢版本。"""
             by = {}
             for v in vers:
-                lk, lab = self._loader_of(v)
                 gvs = [self._norm_gv(x) or str(x) for x in (v.get("game_versions") or [])
                        if self._is_gv(x)]
                 # 只留属于当前这一段（分组名）的版本，避免同一个文件跑到别的版本段里重复出现
                 keep = [g for g in gvs if self._group_name(g, self._drop, self._old_floor) == gname]
                 gvs = sorted(set(keep), key=gv_sort_key, reverse=True) or [gname]
-                for gv in gvs:
-                    by.setdefault((lk, lab, gv), []).append(v)
+                # 一个文件同时支持多个加载器（CF 常见 Fabric+NeoForge）时，每个加载器各出一条长条，
+                # 以前只取第一个，NeoForge 那几条会整段消失
+                for lk, lab in self._loaders_of(v):
+                    for gv in gvs:
+                        by.setdefault((lk, lab, gv), []).append(v)
             for (lk, lab, gv) in sorted(by, key=self._bar_sort):
                 files = by[(lk, lab, gv)]
                 key = f"{gname}/{lk}/{gv}"
@@ -8528,14 +8532,14 @@ class ContentDetail:
             floor = self._old_floor or 12
             subs = {}
             for v in vers:
-                lk, lab = self._loader_of(v)
                 names = [self._norm_gv(x) or str(x) for x in (v.get("game_versions") or [])
                          if self._is_gv(x)]
                 names = [nm for nm in names
                          if self._group_name(nm, True, floor) == "远古版"]
                 names = sorted(set(names), key=gv_sort_key, reverse=True) or ["其他"]
-                for nm in names:
-                    subs.setdefault((lk, lab, nm), []).append(v)
+                for lk, lab in self._loaders_of(v):
+                    for nm in names:
+                        subs.setdefault((lk, lab, nm), []).append(v)
             keys = sorted(subs, key=self._bar_sort)
             for (lk, lab, nm) in keys:
                 files = subs[(lk, lab, nm)]
@@ -8705,6 +8709,17 @@ class ContentDetail:
             if lk in KNOWN_LOADERS:
                 return lk, content.LOADER_LABELS.get(lk, str(l))
         return "vanilla", "原版"
+
+    def _loaders_of(self, v):
+        """这个文件支持的所有加载器：CF 的 gameVersions 里常同时写 Fabric 和 NeoForge，
+        只取第一个会让另一个加载器那几条版本长条整段消失。"""
+        out, seen = [], set()
+        for l in (v.get("loaders") or []):
+            lk = str(l).lower()
+            if lk in KNOWN_LOADERS and lk not in seen:
+                seen.add(lk)
+                out.append((lk, content.LOADER_LABELS.get(lk, str(l))))
+        return out or [("vanilla", "原版")]
 
     def _dl(self, v):
         name = (v.get("filename") or v.get("version_number") or "download")
