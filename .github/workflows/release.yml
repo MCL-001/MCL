@@ -65,6 +65,7 @@ jobs:
       - name: 创建 / 更新 Release 并挂载产物
         uses: softprops/action-gh-release@v2
         with:
+          name: MCL 1.0.01.00（构建 265）
           files: artifacts/**/*
           body_path: CHANGELOG.txt
           generate_release_notes: false
