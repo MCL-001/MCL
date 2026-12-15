@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "263"
+MCL_BUILD = "264"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -8542,9 +8542,10 @@ class ContentDetail:
                 keep = [g for g in gvs if self._group_name(g, self._drop, self._old_floor) == gname]
                 gvs = sorted(set(keep), key=gv_sort_key, reverse=True) or [gname]
                 # 一个文件同时支持多个加载器（CF 常见 Fabric+NeoForge）时，每个加载器各出一条长条，
-                # 以前只取第一个，NeoForge 那几条会整段消失
-                for lk, lab in self._loaders_of(v):
-                    for gv in gvs:
+                # 以前只取第一个，NeoForge 那几条会整段消失；加载器按「文件 + 这个游戏版本」判，
+                # 没写标签的老文件才能落到该版本对应的加载器上，而不是单开一条「原版」
+                for gv in gvs:
+                    for lk, lab in self._loaders_of(v, gv):
                         by.setdefault((lk, lab, gv), []).append(v)
             for (lk, lab, gv) in sorted(by, key=self._bar_sort):
                 files = by[(lk, lab, gv)]
@@ -8573,8 +8574,8 @@ class ContentDetail:
                 names = [nm for nm in names
                          if self._group_name(nm, True, floor) == "远古版"]
                 names = sorted(set(names), key=gv_sort_key, reverse=True) or ["其他"]
-                for lk, lab in self._loaders_of(v):
-                    for nm in names:
+                for nm in names:
+                    for lk, lab in self._loaders_of(v, nm):
                         subs.setdefault((lk, lab, nm), []).append(v)
             keys = sorted(subs, key=self._bar_sort)
             for (lk, lab, nm) in keys:
@@ -8746,16 +8747,114 @@ class ContentDetail:
                 return lk, content.LOADER_LABELS.get(lk, str(l))
         return "vanilla", "原版"
 
-    def _loaders_of(self, v):
-        """这个文件支持的所有加载器：CF 的 gameVersions 里常同时写 Fabric 和 NeoForge，
-        只取第一个会让另一个加载器那几条版本长条整段消失。"""
+    def _loaders_of(self, v, gv=None):
+        """这个文件在这个游戏版本下算哪些加载器。
+        CF 的 gameVersions 里常同时写 Fabric 和 NeoForge，只取第一个会让另一个加载器
+        那几条版本长条整段消失，所以先收全部显式标签；
+        2019 年以前上传的老文件只有 "1.12.2" 这种游戏版本、没有任何加载器标签，
+        这种要按同版本里别的文件兜底，不能直接算成「原版」。"""
         out, seen = [], set()
         for l in (v.get("loaders") or []):
             lk = str(l).lower()
             if lk in KNOWN_LOADERS and lk not in seen:
                 seen.add(lk)
                 out.append((lk, content.LOADER_LABELS.get(lk, str(l))))
-        return out or [("vanilla", "原版")]
+        if out:
+            return out
+        near = [lk for lk in self._nearest_tagged(v, gv) if self._loader_ok_for_gv(lk, gv)]
+        if near:
+            return [(lk, content.LOADER_LABELS.get(lk, lk)) for lk in near]
+        proj = [lk for lk in self._proj_loaders() if self._loader_ok_for_gv(lk, gv)]
+        if proj:
+            return [(lk, content.LOADER_LABELS.get(lk, lk)) for lk in proj]
+        # 整个项目一个加载器标签都没有：模组（classId 6）至少是 Forge 时代的产物，
+        # 资源包 / 数据包 / 光影本来就没有加载器概念，才真的是「原版」。
+        try:
+            is_mod = int((self.detail or {}).get("project_type") or 0) == 6
+        except Exception:  # noqa: BLE001
+            is_mod = False
+        if is_mod:
+            return [("forge", content.LOADER_LABELS.get("forge", "Forge"))]
+        return [("vanilla", "原版")]
+
+    @staticmethod
+    def _date_ord(s):
+        try:
+            import datetime
+            return datetime.date.fromisoformat(str(s)[:10]).toordinal()
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _loader_ok_for_gv(lk, gv):
+        """加载器存在的时间下限：NeoForge 从 1.20.2 才有、Quilt 从 1.18.2、Fabric 从 1.14。
+        兜底时先用这条把不可能的组合挡掉（否则 1.12.2 会被猜成 NeoForge）。"""
+        if not gv:
+            return True
+        try:
+            k = (gv_sort_key(gv) + [0, 0, 0])[:3]
+        except Exception:  # noqa: BLE001
+            return True
+        floors = {"neoforge": [1, 20, 2], "quilt": [1, 18, 2], "fabric": [1, 14, 0]}
+        floor = floors.get(lk)
+        return True if floor is None else list(k) >= floor
+
+    def _tag_index(self):
+        """有加载器标签的文件按日期建索引：per_gv[游戏版本] = [(日期序号, [加载器...])]"""
+        n = len(self.versions or [])
+        cache = getattr(self, "_tag_index_cache", None)
+        if cache is not None and cache[0] == n:
+            return cache[1]
+        per_gv, allf = {}, []
+        for v in (self.versions or []):
+            lds = [str(l).lower() for l in (v.get("loaders") or [])
+                   if str(l).lower() in KNOWN_LOADERS]
+            if not lds:
+                continue
+            d = self._date_ord(v.get("date"))
+            allf.append((d, lds))
+            for g in (v.get("game_versions") or []):
+                gnorm = self._norm_gv(g) or str(g)
+                per_gv.setdefault(gnorm, []).append((d, lds))
+        idx = (per_gv, allf)
+        self._tag_index_cache = (n, idx)
+        return idx
+
+    def _nearest_tagged(self, v, gv):
+        """这个没有标签的文件，最可能属于哪个加载器：优先看同一游戏版本里日期最接近的
+        有标签文件；同版本一个都没有，再看整个项目里日期最接近的那个。"""
+        per_gv, allf = self._tag_index()
+        cand = per_gv.get(self._norm_gv(gv)) or [] if gv else []
+        if not cand:
+            cand = allf
+        if not cand:
+            return []
+        d0 = self._date_ord(v.get("date"))
+        best, bd = [], None
+        for d, lds in cand:
+            if d0 is None or d is None:
+                dist = 0
+            else:
+                dist = abs(d - d0)
+            if bd is None or dist < bd:
+                bd, best = dist, list(lds)
+        return best
+
+    def _proj_loaders(self):
+        """整个项目里出现过的加载器（按 _LOADER_ORDER 排），给没有标签的老文件兜底。"""
+        n = len(self.versions or [])
+        cache = getattr(self, "_proj_loaders_cache", None)
+        if cache is not None and cache[0] == n:
+            return cache[1]
+        got = []
+        for v in (self.versions or []):
+            for l in (v.get("loaders") or []):
+                lk = str(l).lower()
+                if lk in KNOWN_LOADERS and lk not in got:
+                    got.append(lk)
+        got.sort(key=lambda k: self._LOADER_ORDER.index(k) if k in self._LOADER_ORDER else 99)
+        self._proj_loaders_cache = (n, got)
+        return got
 
     def _dl(self, v):
         name = (v.get("filename") or v.get("version_number") or "download")
