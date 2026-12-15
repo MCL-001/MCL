@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "252"
+MCL_BUILD = "253"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -1414,13 +1414,53 @@ class SplashScreen:
                 pass
 
         text.bind("<Configure>", _fit)
-        for w in (row, text, tlab):
-            w.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
-        for c in row.winfo_children():
+        # 整行点哪儿都能选中：递归绑到这一行的每一个子控件（图标、标题、副标题、右侧空白），
+        # 只有 ★ / 删除 / 设置 三个按钮保留各自功能
+        self._pick_bind_row(row, vid)
+
+    def _pick_bind_row(self, row, vid):
+        base = str(row.cget("bg"))
+        hover = "#2f3540"
+
+        def paint(w, color):
             try:
-                c.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
+                w.configure(bg=color, activebackground=color)
             except Exception:  # noqa: BLE001
                 pass
+            for c in w.winfo_children():
+                paint(c, color)
+
+        def leave(r):
+            # 指针还在这一行里（只是从子控件挪到另一个子控件）就别取消高亮，否则会闪
+            try:
+                w = r.winfo_containing(*r.winfo_pointerxy())
+            except Exception:  # noqa: BLE001
+                w = None
+            while w is not None:
+                if w is r:
+                    return
+                try:
+                    w = w.master
+                except Exception:  # noqa: BLE001
+                    break
+            paint(r, base)
+
+        def bind_all(w):
+            try:
+                w.configure(cursor="hand2")
+            except Exception:  # noqa: BLE001
+                pass
+            if not isinstance(w, tk.Button):
+                try:
+                    w.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
+                    w.bind("<Enter>", lambda e, r=row: paint(r, hover))
+                    w.bind("<Leave>", lambda e, r=row: leave(r))
+                except Exception:  # noqa: BLE001
+                    pass
+            for c in w.winfo_children():
+                bind_all(c)
+
+        bind_all(row)
 
     def _pick_select(self, vid):
         self._pick_selected.set(vid)
