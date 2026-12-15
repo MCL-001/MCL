@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "257"
+MCL_BUILD = "258"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -6688,14 +6688,26 @@ class VersionSettings:
         except Exception:  # noqa: BLE001
             pass
         joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
+        # 和版本列表用同一套识别：NeoForge 的库列表里带 net.fabricmc:sponge-mixin，
+        # 靠裸字符串先匹配 "fabric" 会把 NeoForge 标成 Fabric
+        key = ""
+        try:
+            key = moddeps.detect_loader(vj) or ""
+        except Exception:  # noqa: BLE001
+            key = ""
         # NeoFabric 的库名里也带 fabric，必须先判，否则会被认成 Fabric
         if "neofabric" in joined or "vyskoyenebo" in joined:
-            return "NeoFabric"
-        for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
-                           ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
-            if key in joined:
-                return label
-        return None
+            key = "neofabric"
+        if not key:
+            for k in ("neoforge", "forge", "quilt", "fabric", "liteloader", "optifine"):
+                if k in joined:
+                    key = k
+                    break
+        if not key:
+            return None
+        return {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                "neofabric": "NeoFabric", "quilt": "Quilt", "liteloader": "LiteLoader",
+                "optifine": "OptiFine"}.get(key, key.capitalize())
 
     def _type_label(self, vj):
         t = content.effective_type(vj, self.vid)

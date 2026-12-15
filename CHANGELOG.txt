@@ -1,3 +1,12 @@
+构建 258 更新说明
+================
+
+1. 版本设置里 NeoForge 版本不再显示成 Fabric
+   · 概览页副标题原本写「正式版 · Fabric」，和版本列表是同一个坑：
+     NeoForge 的库列表里有 net.fabricmc:sponge-mixin，按裸字符串先匹配 "fabric" 就抢先命中了
+   · 现在统一走 moddeps.detect_loader（按 mainClass / fabric-loader / net.neoforged 判断），
+     NeoFabric 仍单独优先判断；1.21.1-NeoForge_21.1.268 正确显示「正式版 · NeoForge」
+   · Mod 管理页标题、「与 X 不兼容」提示里的加载器名也一并纠正
 构建 257 更新说明
 ================
 
