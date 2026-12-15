@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "258"
+MCL_BUILD = "259"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -6053,6 +6053,7 @@ class MCLApp:
             # 自动补齐模组前置：mods 里缺前置进游戏必报错，这里启动前补上
             # 只补「真缺的必装前置」：jar-in-jar 里已打包的、声明不兼容/可选的都不算，
             # 一个都不缺就直接跳过，不做任何联网搜索
+            deps_left = []
             try:
                 _mc = moddeps.mc_version_of(vj, vid)
                 _ld = moddeps.detect_loader(vj)
@@ -6060,16 +6061,21 @@ class MCLApp:
                 if not _miss:
                     pd.set_text("前置齐全，跳过补前置")
                 else:
-                    got = moddeps.ensure(
+                    got, still = moddeps.ensure(
                         Path(gdir) / "mods",
                         _mc,
                         _ld,
                         progress=lambda m: pd.set_text(m),
                     )
+                    deps_left = still or []
                     if got:
                         logging.getLogger("mcl.ui").info("启动前自动补齐前置: %s", ", ".join(got))
+                    if deps_left:
+                        logging.getLogger("mcl.ui").warning(
+                            "仍有前置未补齐: %s", ", ".join(m for m, _o in deps_left))
+                        pd.set_text("有 %d 个前置没自动补上" % len(deps_left))
                     else:
-                        pd.set_text("有 %d 个前置没自动补上，先按现有模组启动" % len(_miss))
+                        pd.set_text("前置已补齐")
             except Exception:  # noqa: BLE001
                 logging.getLogger("mcl.ui").exception("自动补齐前置失败，已忽略")
             # 启动前模组冲突自检：两两声明不兼容、前置版本不符、前置仍缺
@@ -6098,7 +6104,7 @@ class MCLApp:
             )
             cost = time.time() - t0
             logging.getLogger("mcl.ui").info("启动前自检耗时 %.2fs (%s)", cost, vid)
-            return cmd, str(gdir), cost, conflicts
+            return cmd, str(gdir), cost, conflicts, deps_left
 
         q = run_async(prep, on_done=lambda r: self._launch_stage3(vj, r, pd),
                       on_error=lambda e: self._download_err(pd, f"启动 {vid} 失败", e))
@@ -6134,9 +6140,24 @@ class MCLApp:
         try:
             cmd, cwd, cost = result[0], result[1], result[2]
             conflicts = result[3] if len(result) > 3 else []
+            deps_left = result[4] if len(result) > 4 else []
         except (ValueError, TypeError):
-            cmd, cwd, cost, conflicts = result[0], result[1], 0.0, []
+            cmd, cwd, cost, conflicts, deps_left = result[0], result[1], 0.0, [], []
         vid = vj.get("id", "")
+        # 前置没补上就直接进游戏必红屏，先把缺什么说清楚再问要不要继续
+        if deps_left:
+            lines = [f"· {m}（{ '、'.join(o[:3]) } 需要）" for m, o in deps_left[:8]]
+            if len(deps_left) > 8:
+                lines.append(f"（还有 {len(deps_left) - 8} 个）")
+            ok = messagebox.askyesno(
+                "缺少前置模组",
+                "这些前置没自动补上，进游戏会报 Error loading mods：\n\n"
+                + "\n".join(lines) +
+                "\n\n可以到「Mod 搜索」里手动下载安装后重启启动器，或者先把需要它的模组删掉。\n\n仍要启动吗？",
+                parent=self._visible_parent())
+            if not ok:
+                self.set_status("已取消启动：请先补齐前置模组")
+                return
         # 有模组冲突就先停下来问一句：直接进游戏大概率红屏，白等一次加载
         if conflicts:
             lines = ["· " + c["msg"] for c in conflicts[:8]]
@@ -7558,24 +7579,29 @@ class VersionSettings:
             self._mods_hint.config(text=f"正在检查 {len(jars)} 个 Mod 的更新…")
             self._mods_hint.pack(anchor="w", padx=16, pady=(2, 6))
 
-        def one(jar):
-            try:
-                info = moddeps.check_update(jar, loader, mcver, cache, api_key=api_key)
-            except Exception:  # noqa: BLE001
-                return None
-            return (jar.name, info) if info else None
-
         def work():
             found = {}
             started = time.time()
             try:
-                workers = max(12, min(24, len(jars)))   # 网络等待为主，多开几条并发
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    for res in ex.map(one, jars):
-                        if res:
-                            found[res[0]] = res[1]
+                # 一次批量：本地算 sha1 → Modrinth 批量哈希接口问最新版（PCL2 同款），
+                # 只有 Modrinth 认不出的文件才回退到逐个查询
+                found = moddeps.check_updates_batch(
+                    jars, loader, mcver, cache, api_key=api_key) or {}
             except Exception:  # noqa: BLE001
-                pass
+                logging.getLogger("mcl.ui").exception("批量检查更新失败，回退逐个查询")
+                try:
+                    def one(jar):
+                        try:
+                            info = moddeps.check_update(jar, loader, mcver, cache, api_key=api_key)
+                        except Exception:  # noqa: BLE001
+                            return None
+                        return (jar.name, info) if info else None
+                    with ThreadPoolExecutor(max_workers=max(12, min(24, len(jars)))) as ex:
+                        for res in ex.map(one, jars):
+                            if res:
+                                found[res[0]] = res[1]
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 logging.getLogger("mcl.ui").info(
                     "模组更新检查：%d 个 Mod，用时 %.1fs，%d 个可更新",

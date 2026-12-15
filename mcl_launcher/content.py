@@ -291,6 +291,87 @@ def modrinth_version_file(sha1: str):
     }
 
 
+def _versions_map(data) -> dict:
+    """把批量接口的返回归一成 {sha1: 版本对象}。
+
+    正常是 {"<hash>": Version}；个别网关会把 /version_files/update 回成数组，
+    这时按 files[].hashes.sha1 反查哈希。
+    """
+    out = {}
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, dict):
+                out[str(k).lower()] = v
+    elif isinstance(data, list):
+        for v in data:
+            if not isinstance(v, dict):
+                continue
+            for f in v.get("files") or []:
+                h = str(((f.get("hashes") or {}).get("sha1")) or "").lower()
+                if h:
+                    out[h] = v
+                    break
+    return out
+
+
+def modrinth_versions_by_hashes(hashes) -> dict:
+    """一次问一批文件的 sha1：POST /version_files，返回 {sha1: 版本对象}。
+
+    这就是 PCL2 查更新的做法 —— 不按名字搜项目，直接拿本地 jar 的哈希问
+    「这个文件是哪个版本」，一个请求覆盖上百个文件。
+    """
+    hs = [str(h).lower() for h in hashes if h]
+    out = {}
+    for i in range(0, len(hs), 100):
+        chunk = hs[i:i + 100]
+        try:
+            data = net.post_json(f"{MODRINTH_API}/version_files",
+                                 {"hashes": chunk, "algorithm": "sha1"}, timeout=25)
+        except Exception:  # noqa: BLE001
+            continue
+        out.update(_versions_map(data))
+    return out
+
+
+def modrinth_latest_by_hashes(hashes, loaders=None, game_versions=None) -> dict:
+    """一次问一批文件「在指定加载器/游戏版本下最新是哪个版本」：
+    POST /version_files/update，返回 {sha1: 最新版本对象}（没有兼容新版的文件不在结果里）。"""
+    hs = [str(h).lower() for h in hashes if h]
+    body_loaders = list(loaders or [])
+    body_gvs = list(game_versions or [])
+    out = {}
+    for i in range(0, len(hs), 100):
+        chunk = hs[i:i + 100]
+        body = {"hashes": chunk, "algorithm": "sha1"}
+        if body_loaders:
+            body["loaders"] = body_loaders
+        if body_gvs:
+            body["game_versions"] = body_gvs
+        try:
+            data = net.post_json(f"{MODRINTH_API}/version_files/update", body, timeout=25)
+        except Exception:  # noqa: BLE001
+            continue
+        out.update(_versions_map(data))
+    return out
+
+
+def modrinth_projects_batch(ids) -> dict:
+    """批量取项目名：GET /projects?ids=["a","b"]，返回 {project_id: {title, slug}}。"""
+    ids = [i for i in dict.fromkeys(ids) if i]
+    out = {}
+    for i in range(0, len(ids), 100):
+        chunk = ids[i:i + 100]
+        try:
+            data = net.get_json(f"{MODRINTH_API}/projects?ids="
+                                + urllib.parse.quote(json.dumps(chunk)), timeout=25)
+        except Exception:  # noqa: BLE001
+            continue
+        for p in data if isinstance(data, list) else []:
+            if isinstance(p, dict) and p.get("id"):
+                out[str(p["id"])] = {"title": p.get("title", ""), "slug": p.get("slug", "")}
+    return out
+
+
 def install_dir_for(ptype: str, version: str = None, isolate: bool = True) -> Path:
     """内容安装目录：开启版本隔离且指定版本时，装到 .minecraft\\versions\\<版本>\\<目录>。"""
     sub = {"mod": "mods", "modpack": "modpacks", "datapack": "datapacks",
@@ -802,6 +883,36 @@ def curse_recent_files(api_key: str, project_id, size: int = 20, game_version: s
         return d.get("data") or []
     except Exception:  # noqa: BLE001
         return []
+
+
+def curse_fingerprints(api_key: str, fingerprints) -> list:
+    """一次问一批文件的 MurmurHash2 指纹：POST /mods/fingerprints 的等价接口
+    （CurseForge v1 /fingerprints），返回 exactMatches，每条形如 {id, name, file:{...}}。
+
+    这是 PCL2 查 CurseForge 更新的做法：不按名字搜项目（容易认错模组），
+    直接拿文件指纹问「这是哪个项目的哪个文件」，一批 200 个。
+    """
+    base, hdr = _cf_target(api_key)
+    fps = []
+    for f in fingerprints:
+        try:
+            fps.append(int(f))
+        except (TypeError, ValueError):
+            continue
+    out = []
+    for i in range(0, len(fps), 200):
+        chunk = fps[i:i + 200]
+        try:
+            data = net.post_json(f"{base}/fingerprints", {"fingerprints": chunk},
+                                 timeout=25, headers=hdr)
+        except Exception:  # noqa: BLE001
+            continue
+        body = (data or {}).get("data") if isinstance(data, dict) else None
+        rows = (body or {}).get("exactMatches") if isinstance(body, dict) else body
+        for m in rows or []:
+            if isinstance(m, dict):
+                out.append(m)
+    return out
 
 
 def curse_download(api_key: str, hit: dict, ptype: str, progress=None, dest_dir=None,

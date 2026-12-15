@@ -196,12 +196,37 @@ def scan_cached(mods_dir) -> tuple:
 
 # ------------------------------------------------------------------ 下载补齐
 def _verify_mod_id(jar: Path, modid: str) -> bool:
+    """下到的 jar 里真的带这个 modId 吗（下划线/短横线写法不一致也算，比如 mezz_config 与 mezzconfig）。"""
     try:
         with zipfile.ZipFile(jar) as zf:
             ids, _ = _jar_ids(zf)
     except Exception:  # noqa: BLE001
         return False
-    return modid in ids
+    if modid in ids:
+        return True
+    want = _norm(modid)
+    return bool(want) and any(_norm(i) == want for i in ids)
+
+
+def _dep_queries(modid: str) -> list:
+    """前置 modId 的多种搜索写法：Modrinth 搜索对下划线很敏感，mezz_config 直接搜是 0 结果，
+    写成 mezz-config / mezzconfig 才找得到 MezzConfig。这里把变体一次列全。"""
+    mid = str(modid or "").strip()
+    if not mid:
+        return []
+    flat = re.sub(r"[-_\s]+", "", mid)
+    alts = [mid, mid.replace("_", "-"), mid.replace("-", "_"),
+            flat, re.sub(r"[-_]+", " ", mid)]
+    if flat:
+        alts.append(flat[:1].upper() + flat[1:])
+    out, seen = [], set()
+    for a in alts:
+        a = a.strip()
+        k = a.lower()          # 去重只看字面，不能按 _norm 归一（否则下划线和短横线会被当成同一个词）
+        if a and k not in seen:
+            seen.add(k)
+            out.append(a)
+    return out
 
 
 def _try_install(modid: str, mods_dir: Path, game_versions, loader: str, ranges=()) -> Path:
@@ -210,24 +235,43 @@ def _try_install(modid: str, mods_dir: Path, game_versions, loader: str, ranges=
     ranges 是要求它的模组声明的版本范围：下到的 jar 里版本号必须落在范围内才算补对，
     否则继续换候选（以前不看范围，会给「要 4.5.3+」的前置塞个 4.5.2 进去）。
     """
-    hits = []
-    try:
-        hits = content.modrinth_search(modid, "mod", game_versions=game_versions,
-                                       loaders=[loader] if loader else None, limit=12)
-    except Exception as e:  # noqa: BLE001
-        log.warning("搜索前置 %s 失败: %s", modid, e)
+    hits, seen_pid = [], set()
+    for q in _dep_queries(modid):
+        try:
+            got = content.modrinth_search(q, "mod", game_versions=game_versions,
+                                          loaders=[loader] if loader else None, limit=12)
+        except Exception as e:  # noqa: BLE001
+            log.warning("搜索前置 %s（%s）失败: %s", modid, q, e)
+            got = []
+        for h in got:
+            pid = h.get("project_id")
+            if pid and pid not in seen_pid:
+                seen_pid.add(pid)
+                hits.append(h)
+        if hits:
+            break          # 有候选就先用，别再花请求
+    if not hits:
+        # 有些前置库不标 MC 版本/加载器，带过滤搜不到，去掉过滤再搜一轮
+        for q in _dep_queries(modid)[:2]:
+            try:
+                got = content.modrinth_search(q, "mod", limit=12)
+            except Exception:  # noqa: BLE001
+                got = []
+            for h in got:
+                pid = h.get("project_id")
+                if pid and pid not in seen_pid:
+                    seen_pid.add(pid)
+                    hits.append(h)
+            if hits:
+                break
     # 短名/标题完全对上的排最前，其余按下载量排，避免"某某附属"抢先
-    low = modid.lower()
+    low = _norm(modid)
 
     def _rank(h):
-        slug = str(h.get("slug", "")).lower()
-        title = str(h.get("title", "")).lower()
-        exact = 0 if low in (slug, title, title.replace(" ", "-"), title.replace(" ", "")) else 1
-        try:
-            dl = int(h.get("downloads") or 0)
-        except (TypeError, ValueError):
-            dl = 0
-        return (exact, -dl)
+        slug = _norm(h.get("slug", ""))
+        title = _norm(h.get("title", ""))
+        return (0 if low and low in (slug, title) else 1,
+                -int(h.get("downloads") or 0 or 0))
 
     hits.sort(key=_rank)
     tried = 0
@@ -311,32 +355,39 @@ def _dep_key(modid: str, mc_version: str, loader: str) -> str:
     return "|".join((str(mc_version or "*").lower(), str(loader or "*").lower(), modid.lower()))
 
 
-def missing(mods_dir, mc_version: str = "", loader: str = "") -> list:
-    """算一遍"真正缺、且值得去补"的前置：[(modid, [要求它的模组])]，供界面预览用。"""
+def missing(mods_dir, mc_version: str = "", loader: str = "", ignore_skip: bool = False) -> list:
+    """算一遍"真正缺、且值得去补"的前置：[(modid, [要求它的模组])]，供界面预览用。
+    ignore_skip=True 时不看失败退避记录，把「该补但补不上」的也列出来给用户看。"""
+    if not loader:
+        return []              # 认不出加载器就不判断前置，免得瞎报
     installed, required = scan_cached(mods_dir)
     skip, now = _load_skip(), time.time()
     out = []
     for modid in sorted(required):
         if modid in installed:
             continue
-        rec = skip.get(_dep_key(modid, mc_version, loader)) or {}
-        if rec:
-            n = max(1, int(rec.get("n") or 0) or 1)
-            delay = _SKIP_DELAYS[min(n, len(_SKIP_DELAYS)) - 1] * 86400
-            if now - float(rec.get("ts") or 0) < delay:
-                continue
+        if not ignore_skip:
+            rec = skip.get(_dep_key(modid, mc_version, loader)) or {}
+            if rec:
+                n = max(1, int(rec.get("n") or 0) or 1)
+                delay = _SKIP_DELAYS[min(n, len(_SKIP_DELAYS)) - 1] * 86400
+                if now - float(rec.get("ts") or 0) < delay:
+                    continue
         out.append((modid, [o for o, _r in (required.get(modid) or [])]))
     return out
 
 
-def ensure(mods_dir, mc_version: str, loader: str, progress=None) -> list:
-    """启动前调用：把缺失的模组前置下载到 mods_dir。返回补上的 modId 列表。"""
+def ensure(mods_dir, mc_version: str, loader: str, progress=None):
+    """启动前调用：把缺失的模组前置下载到 mods_dir。
+
+    返回 (补上的 modId 列表, 仍缺的 [(modid, [要求它的模组])])，
+    仍缺的那部分要告诉用户，否则进游戏只会看到红屏。"""
     d = Path(mods_dir)
     if not d.is_dir() or not loader:
-        return []
+        return [], []
     installed, required = scan_cached(d)
     if not required:
-        return []
+        return [], []
     game_versions = [mc_version] if mc_version else None
     skip, now = _load_skip(), time.time()
     todo = []
@@ -351,7 +402,8 @@ def ensure(mods_dir, mc_version: str, loader: str, progress=None) -> list:
             continue
         todo.append(modid)
     if not todo:
-        return []
+        return [], [(m, [o for o, _r in (required.get(m) or [])])
+                    for m in sorted(required) if m not in installed]
     done, changed = [], False
     for i, modid in enumerate(todo):
         if progress:
@@ -376,7 +428,10 @@ def ensure(mods_dir, mc_version: str, loader: str, progress=None) -> list:
         _save_skip(skip)
     if done:
         log.info("本次自动补齐前置: %s", ", ".join(done))
-    return done
+    # 补完之后还缺哪些（含本轮退避跳过的），交给界面提示用户
+    still = [(m, [o for o, _r in (required.get(m) or [])])
+             for m in sorted(required) if m not in installed and m not in done]
+    return done, still
 
 
 def read_meta(jar_path) -> dict:
@@ -516,9 +571,13 @@ def find_modrinth_project(meta: dict, loader: str = "", mc_version: str = "", fi
         hit = _pick_hit(hits, target)
         if hit:
             return hit
-        # 用 modId 精确搜出来的第一条基本就是本体，别再为名字多花一次请求
-        if mid and _norm(q) == _norm(mid) and hits and hits[0].get("project_id"):
-            return hits[0]
+        # 用 modId 精确搜出来的第一条：只有 slug/标题真的对得上才认。
+        # 搜索相关度偶尔很离谱（搜 interiors 第一条给 Aesthetic Stairs），
+        # 不校验相似度就会把别人的项目当成本模组，误报「有新版本」。
+        if mid and _norm(q) == _norm(mid) and hits:
+            h0 = hits[0]
+            if h0.get("project_id") and _sim(target, _norm(h0.get("slug") or h0.get("title"))) >= _HIT_MIN:
+                return h0
         # 带版本过滤一条都没搜到：摘掉过滤再确认一次「项目是否存在」
         # （存在但没有本版本的文件 = 没有更新，可以省掉 CurseForge 那一长串慢请求）
         if not hits and mid and _norm(q) == _norm(mid) and mc_version:
@@ -526,7 +585,7 @@ def find_modrinth_project(meta: dict, loader: str = "", mc_version: str = "", fi
                 hits = content.modrinth_search(str(q), "mod", limit=10)
             except Exception:  # noqa: BLE001
                 hits = []
-            hit = _pick_hit(hits, target) or (hits[0] if hits and hits[0].get("project_id") else None)
+            hit = _pick_hit(hits, target)
             if hit:
                 return hit
     return None
@@ -620,6 +679,7 @@ def find_project(meta: dict, loader: str = "", mc_version: str = "", filename: s
 
 # ------------------------------------------------------- 项目 id 缓存（跨次启动）
 _PROJ_CACHE_FILE = "mod_projects.json"
+_PROJ_CACHE_VER = 2      # 老版本缓存里有认错项目的条目（interiors→Aesthetic Stairs），换版号直接丢弃重建
 
 
 def load_project_cache() -> dict:
@@ -627,9 +687,11 @@ def load_project_cache() -> dict:
     try:
         p = paths.cache_dir() / _PROJ_CACHE_FILE
         data = json.loads(p.read_text("utf-8"))
-        if isinstance(data, dict):
-            return {k: tuple(v) for k, v in data.items()
-                    if isinstance(v, (list, tuple)) and len(v) == 2}
+        if isinstance(data, dict) and data.get("_v") == _PROJ_CACHE_VER:
+            m = data.get("map")
+            if isinstance(m, dict):
+                return {k: tuple(v) for k, v in m.items()
+                        if isinstance(v, (list, tuple)) and len(v) == 2}
     except Exception:  # noqa: BLE001
         pass
     return {}
@@ -640,10 +702,34 @@ def save_project_cache(cache) -> None:
         p = paths.cache_dir() / _PROJ_CACHE_FILE
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(cache), ensure_ascii=False), "utf-8")
+        body = {"_v": _PROJ_CACHE_VER,
+                "map": {k: list(v) for k, v in dict(cache).items()}}
+        tmp.write_text(json.dumps(body, ensure_ascii=False), "utf-8")
         tmp.replace(p)
     except Exception as e:  # noqa: BLE001
         log.debug("保存模组项目缓存失败: %s", e)
+
+
+_VERIFIED = {}      # {(modId, pid): bool} 本次运行内记住校验结果，别重复问
+
+
+def _cached_pid_ok(meta: dict, pid: str, source: str, filename: str = "") -> bool:
+    """校验缓存里的项目 id 确实属于这个模组（防止缓存里认错的 id 一直生效）。"""
+    mid = str((meta or {}).get("id") or "")
+    key = (mid, pid)
+    if key in _VERIFIED:
+        return _VERIFIED[key]
+    ok = True
+    if source != "curseforge" and pid:
+        try:
+            d = content.modrinth_project_detail(pid)
+            target = _norm(mid) or _norm(_name_query(filename))
+            ok = max(_sim(target, _norm(d.get("slug"))),
+                     _sim(target, _norm(d.get("title")))) >= _HIT_MIN
+        except Exception:  # noqa: BLE001
+            ok = True     # 网络抖动时不要误删正常缓存
+    _VERIFIED[key] = ok
+    return ok
 
 
 def _ver_nums(v):
@@ -681,6 +767,54 @@ def _sha1_of(path, chunk=1 << 20):
         for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
+
+
+_SHA_CACHE_FILE = "jar_sha1.json"
+
+
+def _sha_cache() -> dict:
+    try:
+        p = paths.cache_dir() / _SHA_CACHE_FILE
+        if p.exists():
+            return json.loads(p.read_text("utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _sha_cache_save(d: dict) -> None:
+    try:
+        p = paths.cache_dir() / _SHA_CACHE_FILE
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if len(d) > 800:                       # 只留最近的一批，别让缓存无限长
+            d = dict(list(d.items())[-800:])
+        p.write_text(json.dumps(d), "utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def jar_sha1(jar, cache=None) -> str:
+    """jar 的 sha1，按「路径 + 大小 + 修改时间」缓存。
+
+    几十 MB 的整合包 jar 每次都重算要多花几百毫秒，改过的文件因为 mtime/大小变化会自动重算。
+    """
+    jar = Path(jar)
+    d = cache if cache is not None else _sha_cache()
+    key = str(jar)
+    try:
+        st = jar.stat()
+    except OSError:
+        return ""
+    sig = [int(st.st_size), int(st.st_mtime)]
+    old = d.get(key)
+    if isinstance(old, list) and len(old) == 3 and old[0] == sig[0] and old[1] == sig[1]:
+        return str(old[2])
+    try:
+        h = net.sha1_of(jar).lower()
+    except OSError:
+        return ""
+    d[key] = [sig[0], sig[1], h]
+    return h
 
 
 # 形如 1.7.10 / 1.21.8 / 26.3 的 Minecraft 版本号（出现在文件名里不是模组版本）
@@ -767,7 +901,7 @@ def _cf_pick(api_key: str, hit: dict, mc_version: str, loader: str):
 
 
 def check_update(jar_path, loader: str = "", mc_version: str = "", project_cache=None,
-                 api_key: str = "") -> dict:
+                 api_key: str = "", trust_cache: bool = True) -> dict:
     """检查单个模组是否有新版本。有则返回 {source, project_id, title, current, latest,
     url, filename, sha1, ...}，否则 None。project_cache: {modId: pid} 复用，少发搜索请求。"""
     jar = Path(jar_path)
@@ -779,9 +913,13 @@ def check_update(jar_path, loader: str = "", mc_version: str = "", project_cache
     source = "modrinth"
     hit = None
     mid = meta.get("id", "")
-    if mid and mid in cache:
-        pid, source = cache[mid]
-    else:
+    if mid and mid in cache and trust_cache:
+        c_pid, c_src = cache[mid]
+        if _cached_pid_ok(meta, c_pid, c_src, jar.name):
+            pid, source = c_pid, c_src
+        else:
+            cache.pop(mid, None)              # 缓存里认错了项目，丢掉重新找
+    if not pid:
         hit = find_project(meta, loader, mc_version, jar.name, api_key)
         if not hit:
             return None
@@ -845,6 +983,379 @@ def check_update(jar_path, loader: str = "", mc_version: str = "", project_cache
     }
 
 
+def _short_ver_of(ver_obj: dict, mc_version: str = "") -> tuple:
+    """从版本对象里取「用于比较的版本号」和「用于显示的文件名/URL/哈希」。"""
+    fn = ""
+    files = ver_obj.get("files") or []
+    for f in files:
+        if f.get("primary"):
+            fn = f.get("filename") or ""
+            break
+    if not fn and files:
+        fn = files[0].get("filename") or ""
+    show = str(ver_obj.get("version_number") or "")
+    short = _ver_from_name(fn, mc_version) or show
+    return short, show, fn
+
+
+def check_updates_batch(jars, loader: str = "", mc_version: str = "", project_cache=None,
+                        api_key: str = "", progress=None) -> dict:
+    """一次查完目录里所有模组的更新（PCL2 同款做法）。
+
+    ① 本地算每个 jar 的 sha1（纯本地 IO，几十个文件也就几百毫秒）；
+    ② POST /v2/version_files 一批哈希问「这是哪个版本」—— 100 个一批，1 个请求搞定；
+    ③ POST /v2/version_files/update 同一批哈希问「在当前加载器/MC 版本下最新是哪个」；
+    ④ 只有 Modrinth 不认识的 jar（CurseForge 独占或改名文件）才回退到老的逐个查询。
+
+    返回 {jar 文件名: info}，info 结构与 check_update 一致。
+    """
+    jars = [Path(j) for j in jars]
+    if not jars:
+        return {}
+    lkey = _loader_key(loader)
+    cache = project_cache if project_cache is not None else {}
+
+    hashes, metas = {}, {}
+    sha_cache = _sha_cache()
+    for jar in jars:
+        h = jar_sha1(jar, sha_cache)
+        if not h:
+            continue
+        hashes[h] = jar
+        metas[h] = read_meta(str(jar))
+    _sha_cache_save(sha_cache)
+    if progress:
+        try:
+            progress(f"已算出 {len(hashes)} 个文件的指纹")
+        except Exception:  # noqa: BLE001
+            pass
+
+    cur_map, new_map = {}, {}
+    if hashes:
+        from concurrent.futures import ThreadPoolExecutor
+        # 「这是哪个版本」和「最新是哪个版本」互不依赖，两条请求并行发，省掉一半等待
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_cur = ex.submit(content.modrinth_versions_by_hashes, list(hashes))
+            f_new = ex.submit(content.modrinth_latest_by_hashes, list(hashes),
+                              [lkey] if lkey else None, [mc_version] if mc_version else None)
+            try:
+                cur_map = f_cur.result() or {}
+            except Exception:  # noqa: BLE001
+                cur_map = {}
+            try:
+                new_map = f_new.result() or {}
+            except Exception:  # noqa: BLE001
+                new_map = {}
+
+    found, fallback = {}, []
+    for h, jar in hashes.items():
+        cur_v = cur_map.get(h)
+        if not cur_v:
+            fallback.append(jar)                      # Modrinth 没这个文件，交给老逻辑（含 CF）
+            continue
+        new_v = new_map.get(h)
+        if not new_v:
+            continue                                  # 没有适配当前加载器/MC 的新版本
+        if str(new_v.get("id") or "") == str(cur_v.get("id") or ""):
+            continue                                  # 已是最新
+        cver, _, _ = _short_ver_of(cur_v, mc_version)
+        nver, nshow, nfn = _short_ver_of(new_v, mc_version)
+        if cver and nver and not is_newer(nver, cver):
+            continue
+        meta = metas.get(h) or {}
+        fn = nfn
+        url, sha1, size = "", None, None
+        for f in new_v.get("files") or []:
+            if f.get("filename") == fn or (f.get("primary") and not fn):
+                url = f.get("url") or url
+                sha1 = (f.get("hashes") or {}).get("sha1")
+                size = f.get("size")
+                fn = f.get("filename") or fn
+                break
+        if not url and (new_v.get("files") or []):
+            f0 = new_v["files"][0]
+            url = f0.get("url") or ""
+            sha1 = sha1 or (f0.get("hashes") or {}).get("sha1")
+            size = size or f0.get("size")
+            fn = fn or f0.get("filename") or ""
+        pid = str(new_v.get("project_id") or "")
+        title = meta.get("name") or meta.get("id") or jar.stem
+        found[jar.name] = {
+            "source": "modrinth", "project_id": pid, "title": title, "slug": "",
+            "current": cver or str(cur_v.get("version_number") or ""),
+            "latest": nshow or nver, "url": url, "filename": fn,
+            "sha1": sha1, "size": size, "name": meta.get("name") or "",
+        }
+        if pid and meta.get("id"):
+            cache[meta["id"]] = (pid, "modrinth")
+        if progress:
+            try:
+                progress(f"{jar.name} 有新版本 {nshow or nver}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    # 回退：Modrinth 认不出的文件（CurseForge 独占 / 自己改过名 / 手改过 jar）
+    if fallback:
+        from concurrent.futures import ThreadPoolExecutor
+        by_jar = {str(j): h for h, j in hashes.items()}
+        noid = _load_noid()
+        now = time.time()
+        todo, skipped = [], 0
+        for j in fallback:
+            h = by_jar.get(str(j), "")
+            ts = noid.get(h)
+            if ts and now - float(ts) < _NOID_TTL:
+                skipped += 1                    # 上次就查不到来源，一天内不再白跑一遍
+                continue
+            todo.append(j)
+        if skipped and progress:
+            try:
+                progress(f"{skipped} 个模组来源未知（缓存记住），本轮跳过")
+            except Exception:  # noqa: BLE001
+                pass
+        if todo:
+            # ① 先用 jar 自带的 CurseForge 主页地址认出项目：mods.toml 里就写着
+            #    https://www.curseforge.com/minecraft/mc-mods/<slug>，一次轻请求，可并发
+            def seed_cf(j):
+                meta = metas.get(by_jar.get(str(j), ""), {}) or {}
+                mid = meta.get("id") or ""
+                slug = _cf_slug_from_homepage(meta.get("homepage") or "")
+                if not mid or not slug:
+                    return None
+                try:
+                    d = content.cfwidget_project(slug)
+                except Exception:  # noqa: BLE001
+                    return None
+                pid = str(d.get("project_id") or "")
+                if not pid:
+                    return None
+                cache[mid] = (pid, "curseforge")
+                return pid
+
+            with ThreadPoolExecutor(max_workers=max(2, min(12, len(todo)))) as ex:
+                list(ex.map(seed_cf, todo))
+
+            # ② 剩下还不知道项目的，用 CurseForge 指纹批量问（200 个一批，比逐个搜快且准）
+            matched = {}
+            unknown = [j for j in todo
+                       if not cache.get((metas.get(by_jar.get(str(j), ""), {}) or {}).get("id", ""))]
+            if unknown:
+                fp_cache = _load_json_file(_FP_CACHE_FILE)
+                fps = {}
+                for j in unknown:
+                    fp = cf_fingerprint(j, fp_cache)
+                    if fp:
+                        fps[fp] = j
+                _save_json_file(_FP_CACHE_FILE, fp_cache)
+                if fps:
+                    for m in content.curse_fingerprints(api_key, list(fps)):
+                        pid = str(m.get("id") or "")
+                        f = m.get("file") or {}
+                        key = int(f.get("fileFingerprint") or m.get("fileFingerprint") or 0)
+                        jar = fps.get(key)
+                        if jar is not None and pid:
+                            matched[str(jar)] = (pid, str(m.get("name") or ""))
+
+            # ③ 项目已定：CF 的直接比文件列表（1 个请求），仍未知的才退回名字搜索
+            left, cf_jobs = [], []
+            for j in todo:
+                key = str(j)
+                meta = metas.get(by_jar.get(key, ""), {}) or {}
+                if key in matched:
+                    pid, pname = matched[key]
+                    if meta.get("id"):
+                        cache[meta["id"]] = (pid, "curseforge")
+                    cf_jobs.append((j, meta, pid, pname))
+                elif cache.get(meta.get("id", "")):
+                    c_pid, c_src = cache[meta["id"]]
+                    cf_jobs.append((j, meta, c_pid, meta.get("name") or ""))
+                else:
+                    left.append(j)
+
+            def cf_one(job):
+                j, meta, pid, pname = job
+                return j, _cf_update_info(j, meta, pid, pname, api_key, mc_version, loader)
+
+            if cf_jobs:
+                with ThreadPoolExecutor(max_workers=max(2, min(12, len(cf_jobs)))) as ex:
+                    for jar, info in ex.map(cf_one, cf_jobs):
+                        h = by_jar.get(str(jar), "")
+                        if info:
+                            found[jar.name] = info
+                            if h:
+                                noid.pop(h, None)
+            if left:
+                with ThreadPoolExecutor(max_workers=max(2, min(12, len(left)))) as ex:
+                    futs = {ex.submit(check_update, str(j), loader, mc_version, cache, api_key): j
+                            for j in left}
+                    for fut in futs:
+                        jar = futs[fut]
+                        try:
+                            info = fut.result()
+                        except Exception:  # noqa: BLE001
+                            info = None
+                        h = by_jar.get(str(jar), "")
+                        if info:
+                            found[jar.name] = info
+                            if h:
+                                noid.pop(h, None)
+                        elif h and not cache.get((metas.get(h) or {}).get("id", "")):
+                            noid[h] = now        # 连项目都没找到，记下来别总重试
+            for j in todo:
+                h = by_jar.get(str(j), "")
+                if not h or str(j) in matched:
+                    continue
+                mid = (metas.get(h) or {}).get("id", "")
+                if not cache.get(mid) and h not in noid:
+                    noid[h] = now                # 指纹认不出、名字也搜不到，记下来别天天重试
+        _save_noid(noid)
+    return found
+
+
+def _cf_slug_from_homepage(homepage: str) -> str:
+    """从 mods.toml 的 homepage 里抠出 CurseForge 项目 slug。"""
+    s = str(homepage or "")
+    m = re.search(r"curseforge\.com/minecraft/mc-mods/([A-Za-z0-9\-_]+)", s, re.I)
+    return m.group(1).lower() if m else ""
+
+
+def _cf_update_info(jar, meta, pid, pname, api_key, mc_version, loader):
+    """CF 指纹认出项目后，挑最新兼容文件并和本地版本比一次。"""
+    try:
+        f = _cf_pick(api_key, {"project_id": pid}, mc_version, loader)
+    except Exception:  # noqa: BLE001
+        return None
+    if not f:
+        return None
+    fname = f.get("filename") or f.get("fileName") or ""
+    newver = (_ver_from_name(fname, mc_version) or f.get("version_number")
+              or f.get("displayName") or "")
+    cur = meta.get("version") or ""
+    if not re.search(r"\d", str(cur or "")):
+        cur = _ver_from_name(jar.name, mc_version)
+    if not fname or not newver or not cur or not is_newer(newver, cur):
+        return None
+    url = content._cf_cdn(f.get("downloadUrl") or f.get("fileUrl") or "")
+    if not url:
+        try:
+            url = content.cfw_file_url(f.get("id"), fname)
+        except Exception:  # noqa: BLE001
+            url = ""
+    return {
+        "source": "curseforge", "project_id": pid,
+        "title": pname or meta.get("name") or jar.stem, "slug": "",
+        "current": cur, "latest": newver, "url": url, "filename": fname,
+        "sha1": None, "size": f.get("fileLength"), "file_id": f.get("id"),
+        "file_name": fname,
+    }
+
+
+_NOID_FILE = "mod_noid.json"
+_NOID_TTL = 86400.0     # 找不到来源的模组，一天内不再重复联网查
+
+
+# ------------------------------------------------ CurseForge 文件指纹（MurmurHash2）
+_FP_CACHE_FILE = "jar_fp.json"
+
+
+def _murmur2(data: bytes, seed: int = 1) -> int:
+    """MurmurHash2（32 位），CurseForge 指纹算法。"""
+    m = 0x5BD1E995
+    mask = 0xFFFFFFFF
+    h = (seed ^ len(data)) & mask
+    n = len(data) & ~3
+    for i in range(0, n, 4):
+        k = int.from_bytes(data[i:i + 4], "little")
+        k = (k * m) & mask
+        k ^= k >> 24
+        k = (k * m) & mask
+        h = (h * m) & mask
+        h ^= k
+    rest = data[n:]
+    if len(rest) == 3:
+        h ^= rest[2] << 16
+    if len(rest) >= 2:
+        h ^= rest[1] << 8
+    if len(rest) >= 1:
+        h ^= rest[0]
+        h = (h * m) & mask
+    h ^= h >> 13
+    h = (h * m) & mask
+    h ^= h >> 15
+    return h & mask
+
+
+_FP_SKIP = frozenset((0x09, 0x0A, 0x0D, 0x20))   # 换行/制表/空格不参与哈希（与 PCL2 一致）
+
+
+def cf_fingerprint(jar, cache=None) -> int:
+    """jar 的 CurseForge 指纹（含 filter 与缓存，按路径+大小+mtime 记住结果）。"""
+    jar = Path(jar)
+    key = str(jar)
+    tgt = _load_json_file(_FP_CACHE_FILE)
+    d = cache if cache is not None else tgt
+    try:
+        st = jar.stat()
+    except OSError:
+        return 0
+    sig = [int(st.st_size), int(st.st_mtime)]
+    old = d.get(key)
+    if isinstance(old, list) and len(old) == 3 and old[0] == sig[0] and old[1] == sig[1]:
+        return int(old[2])
+    try:
+        with open(jar, "rb") as f:
+            data = bytes(b for b in f.read() if b not in _FP_SKIP)
+    except OSError:
+        return 0
+    fp = _murmur2(data)
+    d[key] = [sig[0], sig[1], fp]
+    if cache is None:
+        _save_json_file(_FP_CACHE_FILE, d)
+    return fp
+
+
+def _load_json_file(name: str) -> dict:
+    try:
+        p = paths.cache_dir() / name
+        if p.exists():
+            d = json.loads(p.read_text("utf-8"))
+            if isinstance(d, dict):
+                return d
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _save_json_file(name: str, d: dict) -> None:
+    try:
+        p = paths.cache_dir() / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(dict(list(d.items())[-800:])), "utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _load_noid() -> dict:
+    try:
+        p = paths.cache_dir() / _NOID_FILE
+        if p.exists():
+            d = json.loads(p.read_text("utf-8"))
+            if isinstance(d, dict):
+                return {str(k): v for k, v in d.items()}
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _save_noid(d: dict) -> None:
+    try:
+        p = paths.cache_dir() / _NOID_FILE
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(dict(list(d.items())[-600:])), "utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def detect_loader(vj: dict) -> str:
     """从合并后的版本 json 判断加载器类型（给 Modrinth 用）。"""
     main = str((vj or {}).get("mainClass") or "").lower()
@@ -866,17 +1377,22 @@ def detect_loader(vj: dict) -> str:
 # 同一功能的两个分支同时装（sodium/embeddium、radium/lithium）、前置缺失。
 # 这些信息 mod 自己就写在 mods.toml / fabric.mod.json 里，直接读出来比对即可。
 _SKIP_TARGETS = IGNORED | {
-    "minecraft", "java", "neoforge", "forge", "fabricloader", "fabric_loader",
-    "fabric-api", "quilt_loader", "mixin", "mixinextras", "javafml", "lowcodefml",
+    "minecraft", "java", "neoforge", "forge", "fabric", "fabricloader", "fabric_loader",
+    "fabric-loader", "fabric_api", "fabric-api", "quilt_loader", "quilt-loader",
+    "mixin", "mixinextras", "javafml", "lowcodefml",
 }
 
 _SEC_HEAD = re.compile(r"^\[\[([^\]]+)\]\][^\n]*$", re.M)
 _KV_D = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"', re.M)
 _KV_S = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*'([^']*)'", re.M)
+# 不带引号的裸值：mandatory=false / ordering=AFTER / side=CLIENT 这类
+_KV_B = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^\s\"'#,\[\]]+)", re.M)
 
 
 def _kv(body: str) -> dict:
     d = {}
+    for m in _KV_B.finditer(body):
+        d[m.group(1)] = m.group(2)
     for m in _KV_D.finditer(body):
         d[m.group(1)] = m.group(2)
     for m in _KV_S.finditer(body):
@@ -975,8 +1491,9 @@ def ver_in_range(ver, rng: str) -> bool:
 
 
 def _nested_jars(zf: zipfile.ZipFile):
-    """jar-in-jar 里打包进来的子模组：Fabric 放 jars/，NeoForge/Forge 放 META-INF/jarjar/。
-    Create 6 的 flywheel/ponder 就是这么带进来的，不递归就会误报「缺少前置」。"""
+    """jar-in-jar 里打包进来的子模组：Fabric 放 META-INF/jars/（新版）或 jars/，NeoForge/Forge 放
+    META-INF/jarjar/。Create 6 的 flywheel/ponder、Fabric API 的各模块都是这么带进来的，
+    不递归就会误报「缺少前置」。"""
     try:
         names = zf.namelist()
     except Exception:  # noqa: BLE001
@@ -984,7 +1501,8 @@ def _nested_jars(zf: zipfile.ZipFile):
     for n in names:
         if not n.endswith(".jar"):
             continue
-        if not (n.startswith("jars/") or n.startswith("META-INF/jarjar/") or n.startswith("META-INF/libraries/")):
+        if not (n.startswith("jars/") or n.startswith("META-INF/jars/")
+                or n.startswith("META-INF/jarjar/") or n.startswith("META-INF/libraries/")):
             continue
         try:
             with zipfile.ZipFile(zf.open(n)) as inner:
@@ -1066,6 +1584,11 @@ def _jar_mod_versions(zf: zipfile.ZipFile) -> dict:
             data = None
         if isinstance(data, dict) and data.get("id"):
             res[str(data["id"])] = str(data.get("version") or "")
+            # provides：fabric-api 这类「一个 jar 顶多个 modId」的声明，不认就会误报缺前置
+            for p in data.get("provides") or []:
+                pid = p.get("id") if isinstance(p, dict) else p
+                if pid:
+                    res.setdefault(str(pid), str(data.get("version") or ""))
     for inner in _nested_jars(zf):
         try:
             res.update(_jar_mod_versions(inner))

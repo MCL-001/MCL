@@ -79,6 +79,33 @@ def get_json(url: str, timeout: float = 30, headers=None):
     return json.loads(data.decode("utf-8"))
 
 
+def post_json(url: str, payload, timeout: float = 30, headers=None):
+    """POST 一个 JSON 体并解析返回。502/503/504 与 429 退避重试，其余错误直接抛。"""
+    h = {"User-Agent": UA, "Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        h.update(headers)
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    last = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, data=body, headers=h, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout, context=_ctx) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code in (429, 502, 503, 504) and attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last = e
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+    raise last
+
+
 def sha1_of(path: Path) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:

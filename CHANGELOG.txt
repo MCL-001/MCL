@@ -1,3 +1,50 @@
+构建 259 更新说明
+================
+
+1. 「检查更新」改成像 PCL2 那样批量查，不再一个一个问
+   · 原来每个 jar 都要先搜项目、再拉一次版本列表，10 个模组要 5~6 秒
+   · 现在先本地算 jar 的 sha1（按 路径+大小+修改时间 缓存，几十 MB 的包不用每次重算），
+     再 POST 一次 /v2/version_files 问「这个文件是哪个版本」，
+     同时并行 POST /v2/version_files/update 问「当前加载器 + MC 版本下最新是哪个」
+     · 两个请求都是 100 个文件一批，多装几十个模组也只多几批
+   · 只有 Modrinth 认不出的文件才走回退：先用 jar 里写的 CurseForge 主页地址认出项目，
+     再用 /fingerprints 批量指纹兜底，最后才退回名字搜索
+   · 实测 1.21.1-NeoForge 实例 10 个模组：3.5~5 秒 → 1.9~2.8 秒
+   · 顺手治了个误报：搜 "interiors" 的第一条是 Aesthetic Stairs，
+     老代码直接拿第一条当本体，于是「机械动力：内饰」被提示能「更新」到 Aesthetic Stairs。
+     现在第一条必须名字/短名真的对得上才算；项目缓存换了新格式，旧的错误记录自动丢弃；
+     认源失败的文件记进 mod_noid.json，一天内不再重复白跑
+
+2. 补前置认不出 mezz_config 这类「下划线 modId」
+   · JEI 要求 mezz_config，但 Modrinth 搜索对下划线很敏感，搜 mezz_config 是 0 结果，
+     写成 mezz-config / mezzconfig 才找得到 MezzConfig
+   · 现在一个 modId 会依次试 mezz_config / mezz-config / mezzconfig / mezz config，
+     带加载器过滤搜不到时再去掉过滤搜一轮；校验 jar 里的 modId 也允许下划线/短横线写法不同
+   · 1.21.11-NeoFabric 实例启动前已自动补上 mezz_config-1.21.11-fabric-0.7.4.jar
+
+3. 不再把 Fabric API 的各模块误报成「缺前置」
+   · 新版 Fabric 把子模块打在 META-INF/jars/ 里（老的只认 jars/），
+     于是 fabric-block-getter-api-v2、fabric-rendering-fluids-v1 这些被当成缺失，
+     每次启动都可能去下一份重复的模块jar
+   · 现在递归读 META-INF/jars/，26.2-Fabric 实例的缺失列表从 4 条降到 0 条
+
+4. 前置补不上时不再闷头进游戏
+   · moddeps.ensure() 现在返回（补上的, 仍缺的）；
+     仍缺的会在启动前弹窗列清楚「缺什么、谁需要它」，可以取消启动去手动装
+   · 后台日志同步记录「仍有前置未补齐」，不再是启动后直接红屏
+
+5. 把「可选前置」当成必装前置的误报治掉
+   · mods.toml 里 mandatory=false 之前用的是带引号的正则去抠，取不到这个裸布尔，
+     默认按 true 处理，于是 Flywheel 对 sodium / embeddium、Create 对 jei 这种
+     「有就更好、没有也能跑」的关系被算成缺前置，弹窗报缺、还能照样进游戏
+   · 现在先按裸值抓一遍再让带引号的覆盖，可选依赖（optional / discouraged / mandatory=false）
+     一律不进补齐清单；1.20.1-Forge 两个实例的缺失列表归零
+   · fabric.mod.json 的 provides 也算数：Fabric API 一个 jar 顶几十个模块 ID，
+     以前 litematica_printer 要求 fabric 会被误报；同时把 fabric / fabric_api /
+     fabric-loader / quark 这些「加载器或打包别名」加进忽略名单
+   · 认不出加载器的整合（比如 Zombie Invade 100 Days 这种不带 MC 版本号的目录）
+     直接不做前置判断，不再列一串 balm / kubejs / jade 出来吓人
+
 构建 258 更新说明
 ================
 
