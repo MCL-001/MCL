@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "255"
+MCL_BUILD = "256"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -761,7 +761,7 @@ class SplashScreen:
             try:
                 im = skin.load_head(acc)
             except Exception as e:  # noqa: BLE001
-                log.warning("皮肤头像加载失败: %s", e)
+                logging.getLogger("mcl.ui").warning("皮肤头像加载失败: %s", e)
                 return
             try:
                 self.top.after(0, lambda: self._paint_head(im))
@@ -3055,7 +3055,7 @@ class MCLApp:
                     break
                 except Exception as e:  # noqa: BLE001
                     last_err = e
-                    log.warning("NeoForge 安装器下载失败（源 %d）%s: %s", i + 1, u, e)
+                    logging.getLogger("mcl.ui").warning("NeoForge 安装器下载失败（源 %d）%s: %s", i + 1, u, e)
                     if i < len(neoforge_urls) - 1:
                         pd.set_text(f"镜像 {i + 1} 不可用，换下一个源…")
             else:
@@ -3691,6 +3691,38 @@ class MCLApp:
                            "如镜像不稳定，可在 https://console.curseforge.com 免费申请密钥填入，自动切换回官方 API。",
                  font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w", pady=(2, 0))
 
+        # 游戏目录
+        lf4b = tk.LabelFrame(frm, text="游戏目录（下载/运行的位置，默认 MCL 旁的 .minecraft）", bg=BG, fg=ACCENT)
+        lf4b.pack(fill="x", pady=(0, 12))
+        grow = tk.Frame(lf4b, bg=BG)
+        grow.pack(anchor="w", pady=2)
+        self.game_dir_var = tk.StringVar(value=str(paths.game_dir()))
+        gde = ttk.Entry(grow, textvariable=self.game_dir_var, width=70, font=(FONT, 9))
+        gde.pack(side="left", padx=(0, 6))
+        ttk.Button(grow, text="浏览…", command=self._browse_game_dir).pack(side="left")
+        tk.Label(lf4b, text="选择一个空文件夹或已有 Minecraft 目录后点「保存设置」，重启启动器生效；\n新位置会自动创建 versions / libraries / assets，原位置的版本不会自动迁移。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w", pady=(4, 0))
+        # 下载结果总页数
+        lf4c = tk.LabelFrame(frm, text="下载页总页数", bg=BG, fg=ACCENT)
+        lf4c.pack(fill="x", pady=(0, 12))
+        prow = tk.Frame(lf4c, bg=BG)
+        prow.pack(anchor="w", pady=2)
+        tk.Label(prow, text="一共多少页:", font=(FONT, 9), fg=FG, bg=BG).pack(side="left")
+        self.page_spin = ttk.Spinbox(prow, from_=128, to=4096, increment=128, width=10, font=(FONT, 10))
+        self.page_spin.set(int(self.cfg.get("pageSize", 256)))
+        self.page_spin.pack(side="left", padx=(6, 4))
+        self.page_spin.bind("<Return>", self._page_spin_save)
+        self.page_spin.bind("<FocusOut>", self._page_spin_save)
+        tk.Label(prow, text="下载列表总共显示多少页（128~4096 页），每页最多显示 20 条",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        # 工具
+        lf5 = tk.LabelFrame(frm, text="工具", bg=BG, fg=ACCENT)
+        lf5.pack(fill="x")
+        ttk.Button(lf5, text="刷新版本清单", command=self.reload_manifest).pack(side="left", padx=6, pady=6)
+        ttk.Button(lf5, text="打开游戏目录(.minecraft)", command=self.open_game_dir).pack(side="left", padx=6, pady=6)
+        ttk.Button(lf5, text="打开启动器目录(MCL)", command=self.open_mcl_dir).pack(side="left", padx=6, pady=6)
+        ttk.Button(lf5, text="保存设置", command=self.save_settings).pack(side="left", padx=6, pady=6)
+
         # 版权声明（默认收起，点标题展开）
         lf_copy = tk.Frame(frm, bg=BG)
         lf_copy.pack(fill="x", pady=(0, 12))
@@ -3896,38 +3928,6 @@ class MCLApp:
             self._pick_fg(v)
         else:
             self._refresh_fg_preview()
-
-        # 游戏目录
-        lf4b = tk.LabelFrame(frm, text="游戏目录（下载/运行的位置，默认 MCL 旁的 .minecraft）", bg=BG, fg=ACCENT)
-        lf4b.pack(fill="x", pady=(0, 12))
-        grow = tk.Frame(lf4b, bg=BG)
-        grow.pack(anchor="w", pady=2)
-        self.game_dir_var = tk.StringVar(value=str(paths.game_dir()))
-        gde = ttk.Entry(grow, textvariable=self.game_dir_var, width=70, font=(FONT, 9))
-        gde.pack(side="left", padx=(0, 6))
-        ttk.Button(grow, text="浏览…", command=self._browse_game_dir).pack(side="left")
-        tk.Label(lf4b, text="选择一个空文件夹或已有 Minecraft 目录后点「保存设置」，重启启动器生效；\n新位置会自动创建 versions / libraries / assets，原位置的版本不会自动迁移。",
-                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left").pack(anchor="w", pady=(4, 0))
-        # 下载结果总页数
-        lf4c = tk.LabelFrame(frm, text="下载页总页数", bg=BG, fg=ACCENT)
-        lf4c.pack(fill="x", pady=(0, 12))
-        prow = tk.Frame(lf4c, bg=BG)
-        prow.pack(anchor="w", pady=2)
-        tk.Label(prow, text="一共多少页:", font=(FONT, 9), fg=FG, bg=BG).pack(side="left")
-        self.page_spin = ttk.Spinbox(prow, from_=128, to=4096, increment=128, width=10, font=(FONT, 10))
-        self.page_spin.set(int(self.cfg.get("pageSize", 256)))
-        self.page_spin.pack(side="left", padx=(6, 4))
-        self.page_spin.bind("<Return>", self._page_spin_save)
-        self.page_spin.bind("<FocusOut>", self._page_spin_save)
-        tk.Label(prow, text="下载列表总共显示多少页（128~4096 页），每页最多显示 20 条",
-                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
-        # 工具
-        lf5 = tk.LabelFrame(frm, text="工具", bg=BG, fg=ACCENT)
-        lf5.pack(fill="x")
-        ttk.Button(lf5, text="刷新版本清单", command=self.reload_manifest).pack(side="left", padx=6, pady=6)
-        ttk.Button(lf5, text="打开游戏目录(.minecraft)", command=self.open_game_dir).pack(side="left", padx=6, pady=6)
-        ttk.Button(lf5, text="打开启动器目录(MCL)", command=self.open_mcl_dir).pack(side="left", padx=6, pady=6)
-        ttk.Button(lf5, text="保存设置", command=self.save_settings).pack(side="left", padx=6, pady=6)
 
     # ================================================================ 数据加载
     def _heartbeat(self):
@@ -6697,10 +6697,13 @@ class VersionSettings:
     def _build(self):
         nb = ttk.Notebook(self.top)
         nb.pack(fill="both", expand=True, padx=10, pady=(10, 8))
-        self._build_overview(nb)
-        self._build_version_settings(nb)
-        self._build_mods(nb)
-        self._build_export(nb)
+        # 每个标签页单独兜异常：某一页出错只让那页空着，后面的标签（如导出）不能被一起吞掉
+        for name, fn in (("概览", self._build_overview), ("设置", self._build_version_settings),
+                         ("Mod管理", self._build_mods), ("导出", self._build_export)):
+            try:
+                fn(nb)
+            except Exception:  # noqa: BLE001
+                logging.getLogger("mcl.ui").exception("版本设置「%s」页构建失败", name)
 
     def _row(self, parent):
         f = tk.Frame(parent, bg=PANEL)
@@ -7005,7 +7008,7 @@ class VersionSettings:
         tk.Button(bottom, text="更新模组", command=self._update_selected_mod, bg=PANEL2, fg=ACCENT, relief="flat", padx=8).pack(side="left", padx=4)
         self._mods_hint = tk.Label(tab, text="", font=(FONT, 9), fg=FG_DIM, bg=PANEL)
 
-        if not loader:
+        if not self._mods_loader:
             self._show_no_loader(tab)
         else:
             # 打开 Mod 管理页就后台查一次更新（有新版会在名字后面标 ↑）
