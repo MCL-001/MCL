@@ -698,6 +698,291 @@ def detect_loader(vj: dict) -> str:
     return ""
 
 
+# ------------------------------------------------------------ 模组冲突自检
+# 游戏里"Error loading mods"绝大多数是四类：两两声明不兼容、前置版本太低、
+# 同一功能的两个分支同时装（sodium/embeddium、radium/lithium）、前置缺失。
+# 这些信息 mod 自己就写在 mods.toml / fabric.mod.json 里，直接读出来比对即可。
+_SKIP_TARGETS = IGNORED | {
+    "minecraft", "java", "neoforge", "forge", "fabricloader", "fabric_loader",
+    "fabric-api", "quilt_loader", "mixin", "mixinextras", "javafml", "lowcodefml",
+}
+
+_SEC_HEAD = re.compile(r"^\[\[([^\]]+)\]\][^\n]*$", re.M)
+_KV_D = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"', re.M)
+_KV_S = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*'([^']*)'", re.M)
+
+
+def _kv(body: str) -> dict:
+    d = {}
+    for m in _KV_D.finditer(body):
+        d[m.group(1)] = m.group(2)
+    for m in _KV_S.finditer(body):
+        d.setdefault(m.group(1), m.group(2))
+    return d
+
+
+def _ver_tuple(v):
+    s = str(v or "").strip()
+    m = re.match(r"^[vV]?(\d+(?:\.\d+)*)", s)
+    if not m:
+        return None
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def _cmp_ver(a, b) -> int:
+    n = max(len(a), len(b))
+    a = a + (0,) * (n - len(a))
+    b = b + (0,) * (n - len(b))
+    return (a > b) - (a < b)
+
+
+def _one_token(ver, tok: str) -> bool:
+    """单个比较式，例如 >=1.2 / <2.0 / ^1.2 / 1.2.x"""
+    tok = tok.strip().rstrip(",")
+    if not tok or tok in ("*", "any", "x"):
+        return True
+    for op in (">=", "<=", "==", ">", "<", "="):
+        if tok.startswith(op):
+            bound = _ver_tuple(tok[len(op):])
+            if bound is None or ver is None:
+                return True
+            c = _cmp_ver(ver, bound)
+            if op == ">=" and c < 0:
+                return False
+            if op == "<=" and c > 0:
+                return False
+            if op == ">" and c <= 0:
+                return False
+            if op == "<" and c >= 0:
+                return False
+            if op in ("=", "==") and c != 0:
+                return False
+            return True
+    if tok[0] in "^~":
+        bound = _ver_tuple(tok[1:])
+        if bound is None or ver is None:
+            return True
+        return _cmp_ver(ver, bound) >= 0
+    if tok.endswith(".x") or tok.endswith(".*") or tok.endswith("X"):
+        head = tok[:-2].rstrip(".")
+        hv = _ver_tuple(head)
+        if hv is None or ver is None:
+            return True
+        return ver[:len(hv)] == hv
+    bound = _ver_tuple(tok)
+    if bound is None or ver is None:
+        return True
+    return _cmp_ver(ver, bound) == 0
+
+
+def ver_in_range(ver, rng: str) -> bool:
+    """Maven / Fabric 两种版本范围判断。解析不出来就放行（宁可漏报，不能误报）。"""
+    text = str(rng or "").strip()
+    if not text or text in ("*", "any"):
+        return True
+    v = _ver_tuple(ver)
+    if v is None:
+        return True
+    if text[0] in "[(":
+        close = "]" if "]" in text else ")"
+        inner = text[1:text.rindex(close)] if close in text else text[1:]
+        lo_inc = text[0] == "["
+        hi_inc = text.endswith("]")
+        parts = [p.strip() for p in inner.split(",")]
+        try:
+            if parts and parts[0]:
+                lo = _ver_tuple(parts[0])
+                if lo is not None:
+                    c = _cmp_ver(v, lo)
+                    if c < 0 or (c == 0 and not lo_inc):
+                        return False
+            if len(parts) > 1 and parts[1]:
+                hi = _ver_tuple(parts[1])
+                if hi is not None:
+                    c = _cmp_ver(v, hi)
+                    if c > 0 or (c == 0 and not hi_inc):
+                        return False
+        except Exception:  # noqa: BLE001
+            return True
+        return True
+    for tok in re.split(r"[\s,]+", text):
+        if tok and not _one_token(v, tok):
+            return False
+    return True
+
+
+def _nested_jars(zf: zipfile.ZipFile):
+    """jar-in-jar 里打包进来的子模组：Fabric 放 jars/，NeoForge/Forge 放 META-INF/jarjar/。
+    Create 6 的 flywheel/ponder 就是这么带进来的，不递归就会误报「缺少前置」。"""
+    try:
+        names = zf.namelist()
+    except Exception:  # noqa: BLE001
+        return
+    for n in names:
+        if not n.endswith(".jar"):
+            continue
+        if not (n.startswith("jars/") or n.startswith("META-INF/jarjar/") or n.startswith("META-INF/libraries/")):
+            continue
+        try:
+            with zipfile.ZipFile(zf.open(n)) as inner:
+                yield inner
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def _relations(zf: zipfile.ZipFile) -> list:
+    """读一个 jar 里的模组关系：[(owner_id, 'breaks'|'requires', target_id, range)]"""
+    try:
+        names = zf.namelist()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for inner in _nested_jars(zf):
+        try:
+            out.extend(_relations(inner))
+        except Exception:  # noqa: BLE001
+            continue
+    if "fabric.mod.json" in names:
+        try:
+            data = json.loads(zf.read("fabric.mod.json").decode("utf-8", "ignore"))
+        except Exception:  # noqa: BLE001
+            data = None
+        if isinstance(data, dict):
+            mid = str(data.get("id") or "")
+            for target, rng in (data.get("depends") or {}).items():
+                if isinstance(target, str):
+                    out.append((mid, "requires", target, str(rng or "")))
+            for target, rng in (data.get("breaks") or {}).items():
+                if isinstance(target, str):
+                    out.append((mid, "breaks", target, str(rng or "")))
+    for tname in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+        if tname not in names:
+            continue
+        try:
+            txt = zf.read(tname).decode("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            break
+        heads = list(_SEC_HEAD.finditer(txt))
+        owner = ""
+        for i, m in enumerate(heads):
+            head = m.group(1).strip()
+            body = txt[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(txt)]
+            kv = _kv(body)
+            if head == "mods":
+                owner = owner or kv.get("modId", "")
+                continue
+            if not head.startswith("dependencies."):
+                continue
+            # [[dependencies."create"]] 这种带引号的写法要去掉引号
+            dep_owner = head.split(".", 1)[1].strip().strip('"\'') or owner
+            target = kv.get("modId", "")
+            if not target:
+                continue
+            kind = str(kv.get("type") or "required").lower()
+            rng = str(kv.get("versionRange") or "")
+            mandatory = str(kv.get("mandatory") or "true").lower()
+            if kind in ("incompatible", "breaks"):
+                out.append((dep_owner, "breaks", target, rng))
+            elif kind == "required" and mandatory != "false":
+                out.append((dep_owner, "requires", target, rng))
+        break
+    return out
+
+
+def _jar_mod_versions(zf: zipfile.ZipFile) -> dict:
+    """modid -> 版本号（同一 jar 里可能有分包模组）"""
+    res = {}
+    try:
+        names = zf.namelist()
+    except Exception:  # noqa: BLE001
+        return res
+    if "fabric.mod.json" in names:
+        try:
+            data = json.loads(zf.read("fabric.mod.json").decode("utf-8", "ignore"))
+        except Exception:  # noqa: BLE001
+            data = None
+        if isinstance(data, dict) and data.get("id"):
+            res[str(data["id"])] = str(data.get("version") or "")
+    for inner in _nested_jars(zf):
+        try:
+            res.update(_jar_mod_versions(inner))
+        except Exception:  # noqa: BLE001
+            continue
+    for tname in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+        if tname not in names:
+            continue
+        try:
+            txt = zf.read(tname).decode("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            break
+        heads = list(_SEC_HEAD.finditer(txt))
+        for i, m in enumerate(heads):
+            if m.group(1).strip() != "mods":
+                continue
+            body = txt[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(txt)]
+            kv = _kv(body)
+            if kv.get("modId"):
+                res.setdefault(kv["modId"], kv.get("version", ""))
+        break
+    return res
+
+
+def check_conflicts(mods_dir) -> list:
+    """扫 mods 目录，返回冲突清单。
+
+    每条：{"kind": "breaks"|"version"|"missing", "mod": a, "target": b, "msg": 说明,
+           "file": a 所在 jar, "other_file": b 所在 jar}
+    只报模组自己声明的硬冲突/版本不符，解析不出来的一律放过。
+    """
+    d = Path(mods_dir)
+    if not d.is_dir():
+        return []
+    mods, rels = {}, []
+    for jar in sorted(d.glob("*.jar")):
+        if jar.name.startswith(".mcl_dl_"):
+            continue
+        try:
+            with zipfile.ZipFile(jar) as zf:
+                vers = _jar_mod_versions(zf)
+                rels.extend([(o, k, t, r, jar.name) for (o, k, t, r) in _relations(zf)])
+        except Exception as e:  # noqa: BLE001
+            log.debug("冲突自检跳过 %s: %s", jar.name, e)
+            continue
+        for mid, ver in vers.items():
+            mods.setdefault(mid, {"version": ver, "file": jar.name})
+
+    out, seen = [], set()
+
+    def add(kind, a, b, msg, fa, fb):
+        key = (kind, a, b) if kind != "version" else (kind, a, b, msg)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"kind": kind, "mod": a, "target": b, "msg": msg,
+                    "file": fa, "other_file": fb})
+
+    for owner, kind, target, rng, fname in rels:
+        if target in _SKIP_TARGETS or owner in _SKIP_TARGETS:
+            continue
+        if kind == "breaks":
+            hit = mods.get(target)
+            if hit and ver_in_range(hit["version"], rng):
+                add("breaks", owner, target,
+                    f"{owner} 与 {target}（当前 {hit['version'] or '未知版本'}）不能共存",
+                    fname, hit["file"])
+        elif kind == "requires":
+            hit = mods.get(target)
+            if not hit:
+                if target not in mods:
+                    add("missing", owner, target,
+                        f"{owner} 缺少前置 {target}", fname, "")
+            elif not ver_in_range(hit["version"], rng):
+                add("version", owner, target,
+                    f"{owner} 要求 {target} {rng}，当前是 {hit['version'] or '未知版本'}",
+                    fname, hit["file"])
+    return out
+
+
 def mc_version_of(vj: dict, vid: str = "") -> str:
     """加载器版本 json 的 inheritsFrom 就是原版版本号。"""
     vj = vj or {}

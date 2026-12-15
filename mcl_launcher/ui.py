@@ -85,7 +85,7 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.01.00-Beta_version2"   # 对外版本号（正式版）
-MCL_BUILD = "254"
+MCL_BUILD = "255"
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -621,7 +621,9 @@ class SplashScreen:
         self.root = root
         self.app = app
         self.cfg = cfg
-        self._loader_labels = {}
+        self._loader_labels = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge",
+                               "neofabric": "NeoFabric", "quilt": "Quilt",
+                               "optifine": "OptiFine", "liteloader": "LiteLoader"}
         self._loader_photos = {}
         i18n.set_lang(cfg.get("language") or i18n.DEFAULT_LANG)
         _apply_theme(cfg.get("theme", "dark"))
@@ -1348,17 +1350,21 @@ class SplashScreen:
         loader = ""
         loader_key = ""
         if vj:
+            # NeoForge 也带 net.fabricmc:sponge-mixin，不能再靠裸字符串 "fabric" 判断，
+            # 否则 1.21.1-NeoForge 会被标成 Fabric。统一走 moddeps 的加载器识别。
+            try:
+                loader_key = moddeps.detect_loader(vj) or ""
+            except Exception:  # noqa: BLE001
+                loader_key = ""
             joined = " ".join(str(l.get("name", "")) for l in vj.get("libraries", [])).lower()
             if "neofabric" in joined or "vyskoyenebo" in joined:
-                loader, loader_key = "NeoFabric", "neofabric"
-            for key, label in (("fabric", "Fabric"), ("neoforge", "NeoForge"), ("forge", "Forge"),
-                               ("liteloader", "LiteLoader"), ("quilt", "Quilt")):
-                if loader:
-                    break
-                if key in joined:
-                    loader = label
-                    loader_key = key
-                    break
+                loader_key = "neofabric"
+            if not loader_key:
+                p0 = content.parse_loader_vid(vid)
+                loader_key = p0[1] if p0 else ""
+            if loader_key:
+                loader = SHORT_LOADER_LABELS.get(loader_key) or self._loader_labels.get(
+                    loader_key, loader_key.capitalize())
         t = content.effective_type(vj, vid)
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
                   "old_alpha": "远古版(alpha)", "april": "愚人节版"}.get(t, str(t))
@@ -1371,7 +1377,7 @@ class SplashScreen:
             label = SHORT_LOADER_LABELS.get(lkey) or self._loader_labels.get(lkey, lkey.capitalize())
             title = f"{mc2}-{label}_{lver}" if lver else f"{mc2}-{label}"
 
-        row = tk.Frame(parent, bg=PANEL2 if self._pick_selected.get() == vid else PANEL)
+        row = tk.Frame(parent, bg=PANEL)
         row.pack(fill="x", padx=2, pady=2)
         # 加载器版本用加载器图标；整合包版本名不规范时按继承链里的加载器给图标；
         # 原版才按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
@@ -1419,31 +1425,8 @@ class SplashScreen:
         self._pick_bind_row(row, vid)
 
     def _pick_bind_row(self, row, vid):
-        base = str(row.cget("bg"))
-        hover = "#2f3540"
-
-        def paint(w, color):
-            try:
-                w.configure(bg=color, activebackground=color)
-            except Exception:  # noqa: BLE001
-                pass
-            for c in w.winfo_children():
-                paint(c, color)
-
-        def leave(r):
-            # 指针还在这一行里（只是从子控件挪到另一个子控件）就别取消高亮，否则会闪
-            try:
-                w = r.winfo_containing(*r.winfo_pointerxy())
-            except Exception:  # noqa: BLE001
-                w = None
-            while w is not None:
-                if w is r:
-                    return
-                try:
-                    w = w.master
-                except Exception:  # noqa: BLE001
-                    break
-            paint(r, base)
+        """整行点哪儿都能选中，但不再随鼠标变色（去掉了悬停/选中的底色变化，
+        只留手型光标提示可点）。★ / 删除 / 设置 三个按钮保留各自功能。"""
 
         def bind_all(w):
             try:
@@ -1453,8 +1436,6 @@ class SplashScreen:
             if not isinstance(w, tk.Button):
                 try:
                     w.bind("<Button-1>", lambda e, v=vid: self._pick_choose(v))
-                    w.bind("<Enter>", lambda e, r=row: paint(r, hover))
-                    w.bind("<Leave>", lambda e, r=row: leave(r))
                 except Exception:  # noqa: BLE001
                     pass
             for c in w.winfo_children():
@@ -2165,6 +2146,7 @@ class MCLApp:
         top = tk.Frame(self.root, bg=PANEL, height=64)
         top.pack(fill="x")
         top.pack_propagate(False)
+        self._topbar = top
         tk.Label(top, text="MCL", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=PANEL).pack(side="left", padx=(16, 4), pady=10)
         tk.Label(top, text=f"v{MCL_VERSION}", font=(FONT, 11), fg=FG_DIM, bg=PANEL).pack(side="left", pady=10)
         for text, cmd in (("启动", self.show_splash),
@@ -2370,11 +2352,64 @@ class MCLApp:
         if t.state == "done":
             self.set_status(f"已下载到: {t.dest}")
             self._queue_toast(f"Mod 下载：{t.name} 成功！")
+            # 完成的任务不再堆在「下载管理」里占地方：留 1.5 秒让通知条走完就自动清掉
+            self.root.after(1500, lambda x=t: self._auto_clear_task(x))
+            self._check_new_mod_conflict(t)
         elif t.state == "error":
             self.set_status(f"下载 {t.name} 失败: {t.err}")
             messagebox.showerror("下载失败", f"{t.name}\n{t.err}", parent=self._visible_parent())
         elif t.state == "canceled":
             self.set_status(f"已停止下载 {t.name}")
+
+    def _auto_clear_task(self, t):
+        """下载完成后自动从列表清掉（失败/取消的还留着，方便看原因）。"""
+        try:
+            self.dlcenter.remove(t)
+            self.refresh_download_center()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _check_new_mod_conflict(self, t):
+        """刚下好的模组如果和 mods 里已有的模组互相声明不兼容，立刻提醒，
+        别等进游戏看到红屏「Error loading mods」。"""
+        try:
+            dest = Path(t.dest)
+        except Exception:  # noqa: BLE001
+            return
+        if dest.suffix.lower() != ".jar" or not dest.exists():
+            return
+        mods_dir = dest.parent
+        name = dest.name
+
+        def work():
+            try:
+                hits = moddeps.check_conflicts(mods_dir)
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger("mcl.ui").warning("下载后冲突自检失败: %s", e)
+                return []
+            own = [h for h in hits if name in (h.get("file"), h.get("other_file"))]
+            return own
+
+        q = run_async(work, on_done=lambda hits: self._show_mod_conflicts(hits, only_jar=name),
+                      on_error=lambda e: None)
+        poll_queue(self.root, q, lambda hits: self._show_mod_conflicts(hits, only_jar=name),
+                   lambda e: None)
+
+    def _show_mod_conflicts(self, conflicts, only_jar=""):
+        """弹窗列出模组冲突。only_jar 非空表示这次只关心新下的那个文件。"""
+        if not conflicts:
+            return
+        lines = []
+        for c in conflicts[:8]:
+            lines.append("· " + c["msg"])
+        if len(conflicts) > 8:
+            lines.append(f"（还有 {len(conflicts) - 8} 条未列出）")
+        head = f"刚下载的 {only_jar} 有冲突：" if only_jar else "检测到模组冲突："
+        messagebox.showwarning(
+            "模组冲突提醒",
+            head + "\n\n" + "\n".join(lines) +
+            "\n\n进游戏会直接红屏报 Error loading mods，建议先删掉其中一个再启动。",
+            parent=self._visible_parent())
 
     def _queue_toast(self, msg):
         self._toast_queue.append(msg)
@@ -2420,6 +2455,7 @@ class MCLApp:
     # ---------------- 标签页
     def _build_tabs(self):
         body = tk.Frame(self.root, bg=BG)
+        self._tabs_body = body
         body.pack(fill="both", expand=True, padx=8, pady=(8, 4))
         nav = tk.Frame(body, bg=PANEL, width=190)
         pagebox = tk.Frame(body, bg=BG)
@@ -2489,17 +2525,31 @@ class MCLApp:
         self.show_page("home")
 
     # 这些顶级页面不显示左侧导航栏
-    NO_SIDEBAR_PAGES = {"lan", "settings"}
+    NO_SIDEBAR_PAGES = {"lan", "settings", "dlcenter"}
+    # 这些「子页面」连顶部导航（启动/下载/联机/设置/更多）也一起收起来，
+    # 页面自己带「← 返回」，不需要两套导航抢地方
+    NO_TOPBAR_PAGES = {"dlcenter"}
+
+    def _toggle_chrome(self, key):
+        """左侧栏与顶部导航的显示切换。"""
+        if key in self.NO_SIDEBAR_PAGES:
+            self.nav.pack_forget()
+        else:
+            self.nav.pack(side="left", fill="y")
+        bar = getattr(self, "_topbar", None)
+        if bar is None:
+            return
+        if key in self.NO_TOPBAR_PAGES:
+            bar.pack_forget()
+        elif not bar.winfo_manager():
+            bar.pack(fill="x", before=getattr(self, "_tabs_body", None))
 
     def show_page(self, key):
         f = self.pages.get(key)
         if f:
             f.tkraise()
         self._current_page = key
-        if key in self.NO_SIDEBAR_PAGES:
-            self.nav.pack_forget()
-        else:
-            self.nav.pack(side="left", fill="y")
+        self._toggle_chrome(key)
         for k, b in self.nav_btns.items():
             b.configure(bg=ACCENT_DARK if k == key else PANEL2,
                         fg="#ffffff" if k == key else FG)
@@ -5167,6 +5217,18 @@ class MCLApp:
         if not vid:
             messagebox.showinfo("提示", "该版本暂不可用", parent=self._visible_parent())
             return
+        # 同名版本已经装过就不许再下：重名会覆盖/冲突，玩家自己分不清哪个是新的
+        try:
+            if (paths.versions_dir() / vid).is_dir():
+                self.set_status(f"已存在同名版本 {vid}，不重复下载")
+                messagebox.showwarning(
+                    "已有同名版本",
+                    f"本地已经有版本「{vid}」，不能重复下载。\n\n"
+                    "要重装请先在版本选择窗口里删除它，或者换个版本。",
+                    parent=self._visible_parent())
+                return
+        except Exception:  # noqa: BLE001
+            pass
         entry = self._find_entry(vid)
         if not entry:
             messagebox.showerror("错误", f"清单中找不到版本 {vid}", parent=self._visible_parent())
@@ -6000,6 +6062,16 @@ class MCLApp:
                     logging.getLogger("mcl.ui").info("启动前自动补齐前置: %s", ", ".join(got))
             except Exception:  # noqa: BLE001
                 logging.getLogger("mcl.ui").exception("自动补齐前置失败，已忽略")
+            # 启动前模组冲突自检：两两声明不兼容、前置版本不符、前置仍缺
+            conflicts = []
+            try:
+                conflicts = moddeps.check_conflicts(Path(gdir) / "mods")
+                if conflicts:
+                    logging.getLogger("mcl.ui").warning(
+                        "模组冲突 %d 条: %s", len(conflicts),
+                        "；".join(c["msg"] for c in conflicts[:6]))
+            except Exception:  # noqa: BLE001
+                logging.getLogger("mcl.ui").exception("模组冲突自检失败，已忽略")
             # 启动前把游戏语言写成简体中文（老版本 options.txt 同样适用）
             try:
                 install.ensure_language(gdir)
@@ -6016,7 +6088,7 @@ class MCLApp:
             )
             cost = time.time() - t0
             logging.getLogger("mcl.ui").info("启动前自检耗时 %.2fs (%s)", cost, vid)
-            return cmd, str(gdir), cost
+            return cmd, str(gdir), cost, conflicts
 
         q = run_async(prep, on_done=lambda r: self._launch_stage3(vj, r, pd),
                       on_error=lambda e: self._download_err(pd, f"启动 {vid} 失败", e))
@@ -6050,10 +6122,25 @@ class MCLApp:
         except Exception:  # noqa: BLE001
             pass
         try:
-            cmd, cwd, cost = result
+            cmd, cwd, cost = result[0], result[1], result[2]
+            conflicts = result[3] if len(result) > 3 else []
         except (ValueError, TypeError):
-            cmd, cwd, cost = result[0], result[1], 0.0
+            cmd, cwd, cost, conflicts = result[0], result[1], 0.0, []
         vid = vj.get("id", "")
+        # 有模组冲突就先停下来问一句：直接进游戏大概率红屏，白等一次加载
+        if conflicts:
+            lines = ["· " + c["msg"] for c in conflicts[:8]]
+            if len(conflicts) > 8:
+                lines.append(f"（还有 {len(conflicts) - 8} 条）")
+            ok = messagebox.askyesno(
+                "检测到模组冲突",
+                "这个实例的模组互相冲突，进游戏会红屏报 Error loading mods：\n\n"
+                + "\n".join(lines) +
+                "\n\n建议先到 mods 里删掉冲突的一方再启动。\n\n仍要启动吗？",
+                parent=self._visible_parent())
+            if not ok:
+                self.set_status("已取消启动：请先处理模组冲突")
+                return
         self.set_status(f"正在启动 {vid}…")
         win = LogWindow(self.root, f"MCL · {vid} 运行日志")
         win.append(f"启动前自检 {cost:.1f} 秒，正在运行游戏…")
@@ -8477,6 +8564,24 @@ class ContentDetail:
             ttk.Button(row, text="查看", width=6,
                        command=lambda pid=dep.get("project_id", ""), t=title: self._open_dep(pid, t)).pack(
                 side="right", padx=6, pady=3)
+            # 整行点哪儿都能打开这个前置的详情（图标、名字、右侧空白都算），
+            # 「查看」按钮保留自己的点击
+            pid0 = dep.get("project_id", "")
+
+            def _bind_row(w, pid=pid0, t=title):
+                try:
+                    w.configure(cursor="hand2")
+                except Exception:  # noqa: BLE001
+                    pass
+                if not isinstance(w, (tk.Button, ttk.Button)):
+                    try:
+                        w.bind("<Button-1>", lambda e: self._open_dep(pid, t))
+                    except Exception:  # noqa: BLE001
+                        pass
+                for c in w.winfo_children():
+                    _bind_row(c)
+
+            _bind_row(row)
 
     def _open_dep(self, pid, title=""):
         """点前置的「查看」：开一个新详情窗口看那个前置项目。"""
