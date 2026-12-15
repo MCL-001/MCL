@@ -41,9 +41,29 @@ def load_local_json(vid: str) -> dict:
 
 
 def _gaid(lib: dict) -> str:
+    """去重键：groupId:artifactId:classifier。
+    必须带 classifier——同一个 g:a 同时有主 jar（无 classifier）和原生库 jar
+    （natives-windows 等），若按 g:a 合并，主 jar 会被原生库顶掉，
+    启动时就会报 FindException: Module org.lwjgl not found。"""
     n = lib.get("name") or ""
     parts = n.split(":")
-    return ":".join(parts[:2]) if len(parts) >= 2 else n
+    base = ":".join(parts[:2]) if len(parts) >= 2 else n
+    cls = parts[3] if len(parts) > 3 else ""
+    return f"{base}:{cls}" if cls else base
+
+
+def _classifier_arch_ok(name: str) -> bool:
+    """按 classifier 里的架构筛掉不匹配的原生库：
+    本机 x86_64 只留 natives-windows（64 位），arm64 / 32 位 x86 的 natives 不进 classpath。"""
+    parts = name.split(":")
+    cls = parts[3] if len(parts) > 3 else ""
+    if not cls:
+        return True
+    if "arm64" in cls or "aarch64" in cls:
+        return ARCH == "aarch64"
+    if cls.endswith("-x86"):
+        return ARCH == "x86"
+    return True
 
 
 def resolve_inherited(vj: dict, _depth: int = 0) -> dict:
@@ -632,6 +652,8 @@ def build_classpath(vj: dict, client_jar: Path) -> str:
     seen = {}
     for lib in vj.get("libraries", []):
         if not rule_allows(lib.get("rules")):
+            continue
+        if not _classifier_arch_ok(lib.get("name", "")):
             continue
         url, sha1, rel = lib_download_info(lib)
         if not url and not lib_artifact(lib).get("url"):

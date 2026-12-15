@@ -1,3 +1,13 @@
+构建 254 更新说明
+================
+
+1. 修复 NeoForge/Fabric 启动崩溃：Module org.lwjgl not found
+   · 根因：classpath 去重按 groupId:artifactId 合并，把 lwjgl 主 jar 和 natives 原生库当成同一条，
+     主 jar 被顶掉，JVM 模块解析报 FindException: Module org.lwjgl not found, required by org.lwjgl.natives
+   · 去重键改为 groupId:artifactId:classifier，主 jar 与各架构 natives 各自保留
+   · 按 classifier 架构筛掉不匹配的原生库：64 位 Windows 只留 natives-windows，x86 / arm64 不进 classpath
+   · 1.7.10 等旧版 guava 同名覆盖逻辑不受影响（仍按无 classifier 的 g:a 去重）
+
 构建 253 更新说明
 ================
 
