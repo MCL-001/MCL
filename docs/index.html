@@ -326,19 +326,19 @@
 <main class="wrap">
 
   <div class="hero">
-    <span class="badge"><span class="dot"></span> 正式版 1.0.01.00-Beta_version2 · 构建 233</span>
+    <span class="badge"><span class="dot"></span> 正式版 1.0.01.00 · 构建 265</span>
     <h1>MCL，<em>轻</em>到能塞进任何一台电脑的<br>Minecraft 启动器</h1>
     <p class="lead">单文件 exe，不用装 Python、不用装 Java 环境检测工具。双击就能下版本、装 Forge / Fabric、找模组和光影，界面密度按 PCL2 的手感来做。</p>
     <div class="actions">
-      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version2/MCL.exe">
-        ⬇ 下载 MCL.exe <span style="font-weight:400;opacity:.75">22.7 MB</span>
+      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">
+        ⬇ 下载 Windows 版 <span style="font-weight:400;opacity:.75">25.1 MB</span>
       </a>
       <a class="btn btn-alt" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
     </div>
     <div class="meta-line">Windows 64 位 · 免安装 · 完全免费 · 开源仓库 <code>MCL-001/MCL</code></div>
 
     <div class="stats">
-      <div class="stat"><b>22.7 MB</b><span>单文件，内置联机内核</span></div>
+      <div class="stat"><b>25.1 MB</b><span>单文件，内置联机内核</span></div>
       <div class="stat"><b>2 源</b><span>Modrinth + CurseForge</span></div>
       <div class="stat"><b>5+</b><span>Forge / Fabric / Quilt / NeoForge / OptiFine</span></div>
       <div class="stat"><b>0 元</b><span>免费发布，无广告无捆绑</span></div>
@@ -391,16 +391,16 @@
     </div>
     <div class="dl">
       <div class="dl-main">
-        <h3>MCL.exe · 构建 233</h3>
-        <p class="sub">Windows 64 位单文件，下载后双击运行，启动器数据放在 exe 同目录。</p>
+        <h3>MCL Windows 版 · 构建 265</h3>
+        <p class="sub">Windows 64 位，压缩包内含 MCL.exe 与图标；解压后双击 exe 运行，启动器数据放在 exe 同目录。</p>
         <div class="dl-list">
           <div class="dl-item">
-            <div><div class="t">主下载（GitHub Release）</div><div class="d">23,825,857 字节 · 最新构建，含联机内核</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version2/MCL.exe">下载</a>
+            <div><div class="t">主下载（GitHub Release）</div><div class="d">26,302,032 字节 · 最新构建，含联机内核</div></div>
+            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">下载</a>
           </div>
           <div class="dl-item">
-            <div><div class="t">没有 Release 页也能下</div><div class="d">直达同一份文件，国内网络稍慢时可重试</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00-Beta_version2">打开页面</a>
+            <div><div class="t">没有 Release 页也能下</div><div class="d">直达同一份压缩包，国内网络稍慢时可重试</div></div>
+            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">打开页面</a>
           </div>
           <div class="dl-item">
             <div><div class="t">源码包（main 分支 zip）</div><div class="d">Python 3.9+，pip install Pillow 后 python mcl_entry.py</div></div>
@@ -408,9 +408,9 @@
           </div>
         </div>
         <div class="sha">
-          SHA256 校验值（PowerShell：<code>Get-FileHash MCL.exe -Algorithm SHA256</code>）
+          SHA256 校验值（PowerShell：<code>Get-FileHash MCL-windows-x86_64.zip -Algorithm SHA256</code>）
           <div class="sha-box">
-            <input id="sha" readonly value="c31580e36dbd5e52526f353c661b37f46b1d903b45b753300e47da0917d37ce0">
+            <input id="sha" readonly value="4a40c45e1bbed85191a3a41134c16ed11b9bccd921acf96a3b19bfc75891c811">
             <button id="copy">复制</button>
           </div>
         </div>
@@ -533,15 +533,37 @@
     <button class="drawer-close" id="drawerClose" aria-label="关闭">✕</button>
   </div>
   <div class="ver-list" id="verList">
+    <div id="verReleases">
+      <div class="ver">
+        <div class="ver-top">
+          <span class="ver-name">正式版 1.0.01.00</span>
+          <span class="tag">最新</span>
+        </div>
+        <div class="ver-meta"><span>构建 265</span><span>25.1 MB</span><span>2026-12-15</span></div>
+        <div class="ver-actions">
+          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">下载 zip</a>
+          <a class="plain" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">源码 zip</a>
+        </div>
+      </div>
+    </div>
     <div class="ver">
       <div class="ver-top">
-        <span class="ver-name">正式版 1.0.01.00-Beta_version2</span>
-        <span class="tag">最新</span>
+        <span class="ver-name">Beta_version1</span>
+        <span class="tag old">历史预览</span>
       </div>
-      <div class="ver-meta"><span>构建 233</span><span>22.7 MB</span><span>2026-12-13</span></div>
+      <div class="ver-meta"><span>构建 204</span><span>早期测试版本</span></div>
       <div class="ver-actions">
-        <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00-Beta_version2/MCL.exe">下载 exe</a>
-        <a class="plain" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">源码 zip</a>
+        <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
+      </div>
+    </div>
+    <div class="ver">
+      <div class="ver-top">
+        <span class="ver-name">Beta_version2</span>
+        <span class="tag old">历史预览</span>
+      </div>
+      <div class="ver-meta"><span>构建 233</span><span>2026-12-13</span></div>
+      <div class="ver-actions">
+        <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
       </div>
     </div>
     <div class="ver">
@@ -549,7 +571,7 @@
         <span class="ver-name">全部历史版本</span>
         <span class="tag old">Releases</span>
       </div>
-      <div class="ver-meta"><span>含各构建的 exe 与说明</span></div>
+      <div class="ver-meta"><span>含各构建的安装包与说明</span></div>
       <div class="ver-actions">
         <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
       </div>
@@ -578,20 +600,23 @@
       .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
       .then(function (list) {
         if (!Array.isArray(list) || !list.length) return;
-        var host = document.getElementById('verList');
+        var host = document.getElementById('verReleases');
         host.innerHTML = list.map(function (rel, i) {
-          var exe = (rel.assets || []).filter(function (a) { return /\.exe$/i.test(a.name); })[0];
-          var size = exe ? (exe.size / 1048576).toFixed(1) + ' MB' : '';
+          var assets = rel.assets || [];
+          var pkg = assets.filter(function (a) { return /\.exe$/i.test(a.name); })[0]
+            || assets.filter(function (a) { return /windows.*\.zip$/i.test(a.name); })[0];
+          var size = pkg ? (pkg.size / 1048576).toFixed(1) + ' MB' : '';
           var date = (rel.published_at || rel.created_at || '').slice(0, 10);
           var tagCls = i === 0 ? 'tag' : 'tag old';
           var tagTxt = i === 0 ? '最新' : '历史';
+          var dlLabel = pkg ? (/\.exe$/i.test(pkg.name) ? '下载 exe' : '下载 zip') : '';
           return '<div class="ver">' +
             '<div class="ver-top"><span class="ver-name">' + (rel.name || rel.tag_name) + '</span>' +
             '<span class="' + tagCls + '">' + tagTxt + '</span></div>' +
             '<div class="ver-meta"><span>' + (rel.tag_name || '') + '</span>' +
             (size ? '<span>' + size + '</span>' : '') + (date ? '<span>' + date + '</span>' : '') + '</div>' +
             '<div class="ver-actions">' +
-            (exe ? '<a href="' + exe.browser_download_url + '">下载 exe</a>' : '') +
+            (pkg ? '<a href="' + pkg.browser_download_url + '">' + dlLabel + '</a>' : '') +
             '<a class="plain" href="' + rel.html_url + '">更新说明</a></div></div>';
         }).join('');
       })
