@@ -160,15 +160,22 @@ def _smoke() -> int:
         root = tk.Tk()
         root.withdraw()
         root.report_callback_exception = cb
-        app = ui.MCLApp(root, cfg)
+        app = ui.start_with_splash(root, cfg)
         deadline = time.time() + 8
         while time.time() < deadline:
             root.update()
             time.sleep(0.05)
+        try:
+            page = app.splash
+            items = len(page._head_canvas.find_all())
+            photo = bool(getattr(page, "_head_photo", None))
+            extra = f" head_items={items} head_photo={photo}"
+        except Exception as e:  # noqa: BLE001
+            extra = f" head_probe_failed={e!r}"
         root.destroy()
         ok = "OK" if not errors else "ERR:" + repr(errors)
         with open(paths.mcl_dir() / "logs" / "smoke.log", "w", encoding="utf-8") as f:
-            f.write(f"SMOKE {ok}\n")
+            f.write(f"SMOKE {ok}{extra}\n")
         return 0 if not errors else 1
     except Exception as e:  # noqa: BLE001
         with open(paths.mcl_dir() / "logs" / "smoke.log", "w", encoding="utf-8") as f:

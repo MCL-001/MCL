@@ -1,0 +1,5 @@
+{
+  "purpose": "触发 backfill-exe 工作流：给只有 zip 的历史 Release 补 MCL.exe",
+  "targets": ["v1.0.02.00-Beta_version1", "v1.0.01.00"],
+  "run_at": "2026-12-26T21:35:00+08:00"
+}

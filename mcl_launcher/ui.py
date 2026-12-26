@@ -699,6 +699,8 @@ class SplashScreen:
         self._head_canvas = tk.Canvas(head, width=96, height=96, bg=PANEL, highlightthickness=0)
         self._head_canvas.pack(side="left")
         self._head_photo = None
+        self._head_pending = None      # 后台线程算好的头像图，等主线程来取
+        self._head_lock = threading.Lock()
         self._refresh_head()
         acc_col = tk.Frame(head, bg=PANEL)
         acc_col.pack(side="left", padx=(12, 0))
@@ -761,7 +763,13 @@ class SplashScreen:
 
     # ---------------- 玩家皮肤头像
     def _refresh_head(self):
-        """按当前账号后台加载皮肤头，完成后回主线程绘制到头像画布。"""
+        """按当前账号后台加载皮肤头，完成后交主线程绘制到头像画布。
+
+        注意：Tkinter 不是线程安全的，后台线程里直接调 after() 有可能抛异常
+        （主循环还没起来 / 正在退出时尤其容易），以前那个异常被 except 吞掉，
+        结果就是头像画布一直空着、日志里也什么都没有。这里改成只往
+        self._head_pending 里放图，由主线程轮询取走再画。
+        """
         acc = self.cfg.get("account", {})
 
         def work():
@@ -770,24 +778,53 @@ class SplashScreen:
             except Exception as e:  # noqa: BLE001
                 logging.getLogger("mcl.ui").warning("皮肤头像加载失败: %s", e)
                 return
+            with self._head_lock:
+                self._head_pending = im
             try:
-                self.top.after(0, lambda: self._paint_head(im))
-            except Exception:  # noqa: BLE001
+                self.top.after(0, self._paint_pending_head)
+            except Exception:  # noqa: BLE001  主线程轮询会兜住，这里失败不要紧
                 pass
 
         threading.Thread(target=work, daemon=True).start()
+        # 主线程兜底轮询：即使后台线程的 after 没排上，也能把头像画上去
+        try:
+            self.top.after(120, self._paint_pending_head)
+        except Exception:  # noqa: BLE001
+            pass
 
-    def _paint_head(self, im):
+    def _paint_pending_head(self):
+        """主线程里取走待画头像并绘制；画布还没准备好就过一会儿再试。"""
+        with self._head_lock:
+            im = self._head_pending
+        if im is None:
+            return
+        if not self._paint_head(im):
+            try:
+                self.top.after(200, self._paint_pending_head)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        with self._head_lock:
+            if self._head_pending is im:
+                self._head_pending = None
+
+    def _paint_head(self, im) -> bool:
+        """把 16×16 头像放大画到画布上；成功返回 True。"""
         try:
             if not self._head_canvas.winfo_exists():
-                return
+                return False
         except tk.TclError:
-            return
-        from PIL import Image, ImageTk
-        big = im.resize((72, 72), Image.NEAREST)
-        self._head_canvas.delete("all")
-        self._head_photo = ImageTk.PhotoImage(big)
-        self._head_canvas.create_image(12, 12, image=self._head_photo, anchor="nw")
+            return False
+        try:
+            from PIL import Image, ImageTk
+            big = im.resize((72, 72), Image.NEAREST)
+            self._head_canvas.delete("all")
+            self._head_photo = ImageTk.PhotoImage(big)
+            self._head_canvas.create_image(12, 12, image=self._head_photo, anchor="nw")
+            return True
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("mcl.ui").warning("头像绘制失败: %s", e)
+            return False
 
     # ---------------- 行为
     def _acc_text(self):

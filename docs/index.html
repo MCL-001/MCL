@@ -639,8 +639,12 @@
           var tagCls = i === 0 ? 'tag' : 'tag old';
           var tagTxt = i === 0 ? '最新' : '历史';
           var dlLabel = pkg ? (/\.exe$/i.test(pkg.name) ? '下载 exe' : '下载 zip') : '';
+          var relName = rel.name || rel.tag_name;
+          /* 非测试版（tag/名字里没有 Beta）后面补一个「正式版」字样 */
+          var isBeta = /beta/i.test(rel.name || '') || /beta/i.test(rel.tag_name || '');
+          if (!isBeta && relName.indexOf('正式版') < 0) relName += ' 正式版';
           return '<div class="ver">' +
-            '<div class="ver-top"><span class="ver-name">' + (rel.name || rel.tag_name) + '</span>' +
+            '<div class="ver-top"><span class="ver-name">' + relName + '</span>' +
             '<span class="' + tagCls + '">' + tagTxt + '</span></div>' +
             '<div class="ver-meta"><span>' + (rel.tag_name || '') + '</span>' +
             (size ? '<span>' + size + '</span>' : '') + (date ? '<span>' + date + '</span>' : '') + '</div>' +
