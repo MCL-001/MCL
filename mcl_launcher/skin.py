@@ -22,10 +22,41 @@ _STEVE_B64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAdVBMVEUAAAD///+3g2
 _ALEX_B64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAZlBMVEUAAAD////v2r/r0LDvu7HfxKLUt4/zqFiUyJKMvorrmD+GuYTljT97snjegS5xq26UlmuAglpvb29lZWV8Vz51UDhYWFhyTjZPT09sRi5kQSwjYiQrVChcOyc/Pz82NjYYOBYoKCgm8xoJAAAAAXRSTlMAQObYZgAAAxBJREFUeNrtlm1z4iAUhd2wJF64JFqzeWvV9v//yT0H8lKdThPdj9snAYnjebjijLCbUKclLlVX4nZu9ygOlCWSzwuKguFUidOHBVqmmdErR49XUAB0yaOPCzitU3U2L+F4QuCwCAqDtTbPIXm8AtTPdbTWAGs3B1k4p6ZAcatChA7vs+mGmWNSYxd71qFoLr65ZfWn6dRaxh0aC6Jmg6AoGI0GkxkTDRonj5b1xVRNU5tfr1n2+ssgREMMo5J1Aae2xmQTVuc1KWFaF6grdcz//p1lxthCi9KVLABtwyJqmefWjA7DdURcS+dwKwRbqMD1+vExPYtXVcSrkfl9wFm+FHx8XK+LwJclDFV1BvcCk+/u4QdvKzjmNDAP1ivgB28qONo8V9VR8H0FXiQMbT0MQ1V5IMAfjbX5sVoIXibG0SwYQhj6uu4HcD4Pg4Qg/pAZk0VBmOJQM+x5s5sFbd+3yNctBBxBEHw4ZMgzzSeRvez3gpZ6QbdUUDOKfN3TBAEyAgPyEKEhzOt4xyzoGYelheCMhkxMMAtBnHEPTMJGMJgFTdMMPeJDA06nBjUzEPZePC0cU5EljGEcg1lwQqg5MZxAiJMyBEHga6AiGzEpvwhi8OVEmkvXXRBCRCqGpAoiiMu9APcsYKgZw13TdO/v729cf6kkvOEBDl7VJOA63FaA0Bhu2KoQqjck4XnjGK/kfcmjhs+CjqmXE+MUdeJD8F7iFbyQgLGMeWuTYRFcL5cO3x9lXK5XNGFu+AMG7/kgiWUJxl/hhw2MeyRRfcrA3QEesHsKbqz/ROFuHg+R48jhsKGC3Q//N9zubzZbJyLTn8hTBw6nIrl5QHC+2+4LZQUPCj5XUMgDFQykbtN2HwR4dTKjGwV1C/oelXgvFKQTAq4tgr7t65F2GM8D7NH2sipIxwR8A/SgP37N/PfwpYBZHjuIJWbG7la4Py906TwwY1YFcZtbzgtN2gkX1itg6tN54UZgzLqAoe7TecEas72C+/MCgWD7GtyfFwji1s6G9V8hnRfAdF7ggeC7Cv4CgUFWxnsD30sAAAAASUVORK5CYII="
 
 
-def pick_default_kind(name: str) -> str:
-    """离线默认皮肤：按名字哈希二选一。返回 'steve' / 'alex'。"""
-    h = hashlib.md5(("OfflinePlayer:" + (name or "Steve")).encode("utf-8")).digest()
-    return "alex" if (h[0] & 1) else "steve"
+def offline_uuid_bytes(name: str) -> bytes:
+    """离线 UUID：md5("OfflinePlayer:"+名字)，并把版本位置成 v3、变体位置成 RFC 4122，
+    和 Java 的 UUID.nameUUIDFromBytes 完全一致（游戏里离线账号用的就是这个）。"""
+    d = bytearray(hashlib.md5(("OfflinePlayer:" + (name or "Steve")).encode("utf-8")).digest())
+    d[6] = (d[6] & 0x0F) | 0x30
+    d[8] = (d[8] & 0x3F) | 0x80
+    return bytes(d)
+
+
+def _uuid_bytes(acc: dict) -> bytes:
+    """账号 UUID 的 16 字节形式：有 uuid 就用它，没有就按名字算离线 UUID。"""
+    raw = str((acc or {}).get("uuid") or "").replace("-", "").strip()
+    if len(raw) == 32:
+        try:
+            return bytes.fromhex(raw)
+        except ValueError:
+            pass
+    return offline_uuid_bytes((acc or {}).get("name") or "Steve")
+
+
+def pick_default_kind(acc) -> str:
+    """默认皮肤是史蒂夫还是艾利克斯——照抄游戏原版 DefaultSkinHelper：
+
+        shouldUseSlimModel(uuid) = (uuid.hashCode() & 1) == 1
+
+    hashCode 是 Java 的 UUID.hashCode()（(int)(hilo>>32) ^ (int)hilo，hilo = msb ^ lsb）。
+    以前这里拿 md5 原始字节的第 0 位去猜，和游戏选的模型经常不一致，
+    结果启动器头像和游戏里的固定皮肤对不上（比如 Minecraft114514 游戏里是史蒂夫，
+    启动器却显示艾利克斯）。
+    """
+    acc = acc or {}
+    b = _uuid_bytes(acc)
+    hilo = int.from_bytes(b[:8], "big") ^ int.from_bytes(b[8:], "big")
+    slim = (((hilo >> 32) & 1) ^ (hilo & 1)) == 1
+    return "alex" if slim else "steve"
 
 
 def head_from_skin(raw: bytes):
@@ -108,6 +139,6 @@ def load_head(acc: dict):
         except Exception as e:  # noqa: BLE001
             log.warning("下载皮肤失败 %s: %s", skin_url, e)
 
-    kind = pick_default_kind(acc.get("name", "Steve"))
+    kind = pick_default_kind(acc)
     default = _ALEX_B64 if kind == "alex" else _STEVE_B64
     return head_from_skin(base64.b64decode(default))
