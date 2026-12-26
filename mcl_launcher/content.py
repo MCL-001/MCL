@@ -433,6 +433,32 @@ def modrinth_project_versions(project_id: str) -> list:
     return out
 
 
+def _gv_sort_key(s):
+    """游戏版本排序键：1.20.1 < 1.21，数字段逐段比较。"""
+    parts = re.findall(r"\d+", str(s))
+    return [int(x) for x in parts] or [0]
+
+
+def _mr_versions_to_projects(ids) -> dict:
+    """version_id → project_id 批量反查：Modrinth 有些依赖条目只记了 version_id，
+    不补这一步就会整条前置被丢掉（表现为"有前置却不显示"）。"""
+    ids = sorted({str(i) for i in ids if i})
+    out = {}
+    for i in range(0, len(ids), 100):
+        chunk = ids[i:i + 100]
+        try:
+            url = f"{MODRINTH_API}/versions?ids={urllib.parse.quote(json.dumps(chunk))}"
+            rows = net.get_json(url, timeout=30) or []
+        except Exception:  # noqa: BLE001
+            continue
+        for r in rows:
+            vid = r.get("id")
+            pid = r.get("project_id")
+            if vid and pid:
+                out[str(vid)] = str(pid)
+    return out
+
+
 def modrinth_project_dependencies(project_id: str) -> list:
     """收集该项目的必装前置（required dependencies），并记住"哪个游戏版本 + 哪个加载器"需要它：
     返回 [{project_id, title, loaders: [...], game_versions: [...], pairs: [[gv, loader], ...]}]。
@@ -440,25 +466,40 @@ def modrinth_project_dependencies(project_id: str) -> list:
     data = net.get_json(f"{MODRINTH_API}/project/{project_id}/version", timeout=30)
     deps = {}
     order = []
+    pending = []          # 只有 version_id 的依赖，稍后批量反查它属于哪个项目
+
+    def add(pid, loaders, gvs):
+        pid = str(pid)
+        if pid not in deps:
+            deps[pid] = {"loaders": set(), "gvs": set(), "pairs": set()}
+            order.append(pid)
+        deps[pid]["loaders"].update(loaders)
+        deps[pid]["gvs"].update(gvs)
+        for g in gvs:
+            for l in loaders:
+                deps[pid]["pairs"].add((g, l))
+
     for v in data:
         loaders = [str(l).lower() for l in (v.get("loaders") or []) if l]
         gvs = [str(g) for g in (v.get("game_versions") or []) if g]
         for d in v.get("dependencies") or []:
             if d.get("dependency_type") != "required":
                 continue
-            pid = d.get("project_id")
+            pid = str(d.get("project_id") or "")
             if not pid:
+                vid = d.get("version_id")
+                if vid:
+                    pending.append((str(vid), loaders, gvs))
                 continue
-            if pid == project_id:
+            if pid == str(project_id):
                 continue  # 上游数据偶发"自己依赖自己"，无意义，跳过
-            if pid not in deps:
-                deps[pid] = {"loaders": set(), "gvs": set(), "pairs": set()}
-                order.append(pid)
-            deps[pid]["loaders"].update(loaders)
-            deps[pid]["gvs"].update(gvs)
-            for g in gvs:
-                for l in loaders:
-                    deps[pid]["pairs"].add((g, l))
+            add(pid, loaders, gvs)
+    if pending:
+        vmap = _mr_versions_to_projects([x[0] for x in pending])
+        for vid, loaders, gvs in pending:
+            pid = vmap.get(vid, "")
+            if pid and pid != str(project_id):
+                add(pid, loaders, gvs)
     if not order:
         return []
     # 批量查依赖项目标题（ids 需 URL 编码）
@@ -480,10 +521,101 @@ def modrinth_project_dependencies(project_id: str) -> list:
             "project_id": p,
             "title": title_map.get(str(p), ""),
             "icon": icon_map.get(str(p), ""),
+            "source": "modrinth",
             "loaders": sorted(info["loaders"]),
-            "game_versions": sorted(info["gvs"], key=lambda s: [int(x) for x in __import__("re").findall(r"\d+", s)] or [0]),
+            "game_versions": sorted(info["gvs"], key=_gv_sort_key),
             "pairs": sorted([list(x) for x in info["pairs"]]),
         })
+    return out
+
+
+_CF_DEP_CACHE = {}
+_CF_DEP_LOCK = threading.Lock()
+
+
+def curseforge_project_dependencies(api_key: str, project_id, pages: int = 4) -> list:
+    """CurseForge 的必装前置（文件 dependencies 里 relationType==3 RequiredDependency）。
+    返回结构与 Modrinth 版一致，额外带 source="curseforge"，让「下载」「查看」按来源处理。
+    CurseForge 镜像没有批量 /mods?modIds= 路由，所以逐个补标题（并发 + 缓存）。"""
+    key = (api_key or "", str(project_id))
+    with _CF_DEP_LOCK:
+        cached = _CF_DEP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base, hdr = _cf_target(api_key)
+    from concurrent.futures import ThreadPoolExecutor
+    urls = [f"{base}/mods/{project_id}/files?pageSize=100&index={i * 100}"
+            f"&sortField=1&sortOrder=desc" for i in range(max(1, pages))]
+
+    def fetch(u):
+        for _ in range(2):
+            try:
+                return net.get_json(u, timeout=20, headers=hdr).get("data") or []
+            except Exception:  # noqa: BLE001
+                pass
+        return []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        batches = list(pool.map(fetch, urls))
+
+    deps = {}
+    order = []
+    for rows in batches:
+        for f in rows:
+            reqs = []
+            for d in (f.get("dependencies") or []):
+                if d.get("relationType") != 3:      # 3 = 必装依赖
+                    continue
+                mid = d.get("modId")
+                if mid:
+                    reqs.append(str(mid))
+            if not reqs:
+                continue
+            gvs_all = [str(x) for x in (f.get("gameVersions") or []) if x]
+            loaders = [x for x in gvs_all if x.lower() in _CURSE_LOADER_MAP]
+            gvs = [x for x in gvs_all if x.lower() not in _CURSE_LOADER_MAP]
+            for mid in reqs:
+                if mid == str(project_id):
+                    continue
+                if mid not in deps:
+                    deps[mid] = {"loaders": set(), "gvs": set(), "pairs": set()}
+                    order.append(mid)
+                deps[mid]["loaders"].update(loaders)
+                deps[mid]["gvs"].update(gvs)
+                for g in gvs:
+                    for l in loaders:
+                        deps[mid]["pairs"].add((g, l))
+
+    out = []
+    if order:
+        def probe(mid):
+            for _ in range(2):
+                try:
+                    return mid, (net.get_json(f"{base}/mods/{mid}", timeout=20,
+                                              headers=hdr).get("data") or {})
+                except Exception:  # noqa: BLE001
+                    pass
+            return mid, {}
+
+        metas = {}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for mid, d in pool.map(probe, order):
+                metas[mid] = d or {}
+        for mid in order:
+            info = deps[mid]
+            d = metas.get(mid) or {}
+            out.append({
+                "project_id": mid,
+                "title": d.get("name") or f"CurseForge #{mid}",
+                "slug": d.get("slug") or "",
+                "icon": ((d.get("logo") or {}).get("thumbnailUrl") or ""),
+                "source": "curseforge",
+                "loaders": sorted(info["loaders"]),
+                "game_versions": sorted(info["gvs"], key=_gv_sort_key),
+                "pairs": sorted([list(x) for x in info["pairs"]]),
+            })
+    with _CF_DEP_LOCK:
+        _CF_DEP_CACHE[key] = out
     return out
 
 

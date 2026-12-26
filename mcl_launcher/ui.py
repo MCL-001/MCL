@@ -85,8 +85,8 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
-MCL_STAGE = "Beta_version1"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "269"
+MCL_STAGE = "Beta_version2"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "270"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
@@ -1296,15 +1296,20 @@ class SplashScreen:
         for w in self._pick_inner.winfo_children():
             w.destroy()
         self._pick_info_cache = {}
+        self._pick_bad_versions = set()      # 每次重画都重新判定"识别不了的版本"
         dl = self._downloaded_versions()
-        favs, moddable, regular, stale, april = [], [], [], [], []
+        favs, moddable, regular, stale, april, broken = [], [], [], [], [], []
         now = time.time()
         for vid in dl:
             vs = load_version_settings(vid)
+            # 先解析一遍：json 缺失/损坏的版本会被记进 _pick_bad_versions
+            t, loader_key, _lab = self._pick_info(vid)
+            if vid in self._pick_bad_versions:
+                broken.append(vid)           # 识别不了的版本单独一栏，不混进常规分组
+                continue
             if vs.get("favorite"):
                 favs.append(vid)
                 continue
-            t, loader_key, _lab = self._pick_info(vid)
             if t == "april":
                 april.append(vid)
                 continue
@@ -1329,6 +1334,12 @@ class SplashScreen:
                 continue
             any_ = True
             self._render_group(label, items, open_default)
+        if broken:
+            # 「错误的版本」默认收起：这些版本进不去，别挡着正常版本，需要时手动展开看
+            any_ = True
+            self._render_group("错误的版本（无法识别，点此展开）", broken, False,
+                               note="这些版本缺少 <版本名>.json 或目录不完整，启动器识别不了，无法启动。"
+                                    "可以在这一栏里直接删除后重新下载。")
         if not any_:
             tk.Label(self._pick_inner, text="还没有下载任何版本。\n可在「下载」页下载版本后，再回来选择。",
                      font=(FONT, 10), fg=FG_DIM, bg=PANEL).pack(anchor="w", padx=4, pady=18)
@@ -1365,7 +1376,7 @@ class SplashScreen:
         bind(getattr(self, "_pick_inner", cv))
         cv.bind("<MouseWheel>", wheel)
 
-    def _render_group(self, title, items, default_open):
+    def _render_group(self, title, items, default_open, note=""):
         head = tk.Frame(self._pick_inner, bg=PANEL, cursor="hand2")
         head.pack(fill="x", padx=4, pady=(10, 2))
         arrow = tk.Label(head, text="▼" if default_open else "▶", font=(FONT, 10, "bold"),
@@ -1377,6 +1388,9 @@ class SplashScreen:
         body = tk.Frame(self._pick_inner, bg=PANEL)
         if default_open:
             body.pack(fill="x", padx=2)
+        if note:
+            tk.Label(body, text=note, font=(FONT, 9), fg=WARN, bg=PANEL, anchor="w",
+                     justify="left", wraplength=500).pack(fill="x", padx=8, pady=(0, 4))
 
         def toggle(_e=None):
             if body.winfo_manager():
@@ -1400,7 +1414,10 @@ class SplashScreen:
         broken = vid in getattr(self, "_pick_bad_versions", ())
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
                   "old_alpha": "远古版(alpha)", "april": "愚人节版"}.get(t, str(t))
-        sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
+        if broken:
+            sub = "无法识别（缺少版本 json 或目录不完整）"
+        else:
+            sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
 
         title = vid
         parsed = content.parse_loader_vid(vid)
@@ -3563,6 +3580,7 @@ class MCLApp:
         e_name = ttk.Entry(top, width=22, font=(FONT, 10))
         e_name.pack(side="left", padx=(4, 10))
         ttk.Button(top, text="搜索", command=lambda: self.refresh_version_tab(key)).pack(side="left", padx=(0, 6))
+        e_name.bind("<Return>", lambda e, k=key: (self.refresh_version_tab(k), "break")[1])
         ttk.Button(top, text="重置条件", command=lambda: self.reset_filters(key)).pack(side="left")
         self.filters[(key, "name")] = e_name
         body = tk.Frame(parent, bg=BG)
@@ -3616,6 +3634,8 @@ class MCLApp:
             c.pack(side="left", padx=(4, 8))
             self.filters[(key, combo)] = c
         ttk.Button(top, text="搜索", command=lambda: self.search_content(key)).pack(side="left", padx=(0, 6))
+        # 回车即搜索（模组/整合包/数据包/资源包/光影 各分栏通用）
+        e_name.bind("<Return>", lambda e, k=key: (self.search_content(k), "break")[1])
         ttk.Button(top, text="重置条件", command=lambda: self.reset_filters(key)).pack(side="left")
         self.filters[(key, "name")] = e_name
         tk.Label(parent, text="提示：开启版本隔离时，在「版本」选择目标版本后，内容会安装到 .minecraft\\versions\\<版本>\\对应目录；选择「全部」则安装到共享目录。",
@@ -4807,6 +4827,11 @@ class MCLApp:
             out = {"deps": [], "versions": []}
             if src == "curseforge":
                 out["versions"] = content.curseforge_project_versions(api_key, pid, limit=120)
+                # CF 也有前置：文件里 relationType=3 的必装依赖，之前这里一直当空，表现为"有前置却不显示"
+                try:
+                    out["deps"] = content.curseforge_project_dependencies(api_key, pid)
+                except Exception:  # noqa: BLE001
+                    out["deps"] = []
             else:
                 try:
                     out["deps"] = content.modrinth_project_dependencies(pid)
@@ -4861,7 +4886,7 @@ class MCLApp:
         tk.Label(body, text="前置资源", font=(FONT, 9, "bold"), fg=ACCENT,
                  bg=PANEL, anchor="w").pack(fill="x", padx=pad)
         if deps:
-            for d in deps[:10]:
+            for d in deps:
                 r = tk.Frame(body, bg=PANEL)
                 r.pack(fill="x", padx=pad, pady=1)
                 tk.Label(r, text=d.get("title") or d.get("project_id", ""), font=(FONT, 9),
@@ -4951,7 +4976,8 @@ class MCLApp:
         gvs = None if gamever == "全部" else [gamever]
         dest_dir = self._content_dest_dir(key, gamever, None)
         title = dep.get("title") or dep.get("project_id", "")
-        hit = {"project_id": dep.get("project_id"), "title": title, "source": "modrinth"}
+        hit = {"project_id": dep.get("project_id"), "title": title,
+               "source": dep.get("source") or "modrinth"}
         self._download_hit(key, hit, title, dest_dir, None, gamever)
 
     def _render_content_cards(self, key):
@@ -8359,15 +8385,16 @@ class ContentDetail:
         if self.source == "curseforge":
             api_key = self.app.cfg.get("curseforgeKey", "")
             if not api_key and self.hit.get("cfw"):
-                # 旧 CFWidget 结果：由 CFWidget 提供详情与版本直链
+                # 旧 CFWidget 结果：由 CFWidget 提供详情与版本直链；
+                # 前置仍然可以从镜像按项目 id 拿（CFWidget 的 id 就是 CF 项目 id）
                 jobs = [("detail", lambda: content.cfwidget_project(self.hit.get("slug", ""))),
-                        ("versions", lambda: content.cfwidget_project(self.hit.get("slug", "")).get("cfw_versions", []) or [])]
-                results["deps"] = ("ok", [])
+                        ("versions", lambda: content.cfwidget_project(self.hit.get("slug", "")).get("cfw_versions", []) or []),
+                        ("deps", lambda: content.curseforge_project_dependencies("", self.pid))]
             else:
                 # 有密钥走官方 API，无密钥走镜像（curseforge_project_* 内部自动选择通道）
                 jobs = [("detail", lambda: content.curseforge_project_detail(api_key, self.pid)),
-                        ("versions", lambda: content.curseforge_project_versions(api_key, self.pid))]
-                results["deps"] = ("ok", [])
+                        ("versions", lambda: content.curseforge_project_versions(api_key, self.pid)),
+                        ("deps", lambda: content.curseforge_project_dependencies(api_key, self.pid))]
         else:
             jobs = [("detail", lambda: content.modrinth_project_detail(self.pid)),
                     ("versions", lambda: content.modrinth_project_versions(self.pid)),
@@ -8940,17 +8967,31 @@ class ContentDetail:
         return f"{m.group(1)}.{m.group(2)}" if m else str(gv)
 
     def _deps_for(self, lk, gv):
-        """这个加载器 + 这个游戏版本真正需要的前置（Modrinth 的版本里带 dependency 信息）"""
+        """这个加载器 + 这个游戏版本真正需要的前置（Modrinth 的版本里带 dependency 信息）。
+        上游数据里没写 game_versions/加载器（pairs 为空）的前置一律当通用前置显示，
+        否则会表现为"明明有前置却一条都不显示"。"""
         mm = self._mm_of(gv)
         out = []
+        seen = set()
         for d in (self.deps or []):
-            for pair in (d.get("pairs") or []):
+            pid = str(d.get("project_id") or "")
+            if pid and pid in seen:
+                continue
+            pairs = d.get("pairs") or []
+            if not pairs:
+                out.append(d)
+                if pid:
+                    seen.add(pid)
+                continue
+            for pair in pairs:
                 try:
                     g, ld = pair[0], str(pair[1]).lower()
                 except Exception:  # noqa: BLE001
                     continue
                 if ld == lk and (str(g) == str(gv) or self._mm_of(g) == mm):
                     out.append(d)
+                    if pid:
+                        seen.add(pid)
                     break
         return out
 
@@ -8978,7 +9019,7 @@ class ContentDetail:
         wrap.pack(fill="x", pady=(4, 2))
         tk.Label(wrap, text="前置资源", font=(FONT, 9, "bold"), fg=WARN, bg=PANEL,
                  anchor="w").pack(fill="x")
-        for dep in deps[:10]:
+        for dep in deps:
             row = tk.Frame(wrap, bg=PANEL2, highlightbackground=PANEL, highlightthickness=1)
             row.pack(fill="x", pady=1)
             title = dep.get("title") or "（标题获取失败）"
@@ -8991,20 +9032,22 @@ class ContentDetail:
             tk.Label(row, text=title, font=(FONT, 9), fg=ACCENT, bg=PANEL2, anchor="w").pack(
                 side="left")
             ttk.Button(row, text="查看", width=6,
-                       command=lambda pid=dep.get("project_id", ""), t=title: self._open_dep(pid, t)).pack(
+                       command=lambda pid=dep.get("project_id", ""), t=title,
+                       s=dep.get("source", ""): self._open_dep(pid, t, s)).pack(
                 side="right", padx=6, pady=3)
             # 整行点哪儿都能打开这个前置的详情（图标、名字、右侧空白都算），
             # 「查看」按钮保留自己的点击
             pid0 = dep.get("project_id", "")
+            src0 = dep.get("source", "")
 
-            def _bind_row(w, pid=pid0, t=title):
+            def _bind_row(w, pid=pid0, t=title, s=src0):
                 try:
                     w.configure(cursor="hand2")
                 except Exception:  # noqa: BLE001
                     pass
                 if not isinstance(w, (tk.Button, ttk.Button)):
                     try:
-                        w.bind("<Button-1>", lambda e: self._open_dep(pid, t))
+                        w.bind("<Button-1>", lambda e: self._open_dep(pid, t, s))
                     except Exception:  # noqa: BLE001
                         pass
                 for c in w.winfo_children():
@@ -9012,13 +9055,14 @@ class ContentDetail:
 
             _bind_row(row)
 
-    def _open_dep(self, pid, title=""):
+    def _open_dep(self, pid, title="", source=""):
         """点前置的「查看」：开一个新详情窗口看那个前置项目。"""
         if not pid:
             return
         try:
             ContentDetail(self.top, self.app, self.key,
-                          {"project_id": pid, "title": title or "前置资源", "source": self.source})
+                          {"project_id": pid, "title": title or "前置资源",
+                           "source": source or self.source})
         except Exception:  # noqa: BLE001
             pass
     def _render_file_row(self, parent, v, gv=None, lk=None):
