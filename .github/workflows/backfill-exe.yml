@@ -1,13 +1,14 @@
 name: Backfill EXE
 
-# 一次性工具：把「只有 zip 资产」的历史 Release 补上 MCL.exe。
-# 触发方式：推送 backfill.json（改一下里面的时间戳即可再跑一遍）。
-# 每个 tag 都从它自己的源码打包，保证 exe 与那个版本对得上。
+# 把「只有 zip 资产」或「需要重新打包」的 Release 补上 / 换上 MCL.exe。
+# 触发方式：推送 backfill.json（改一下里面的 run_at 即可再跑一遍）。
+# 每个条目都可以指定源码 ref：默认用同名 tag，用 main 表示用当前最新源码打包。
 
 on:
   push:
     paths:
       - "backfill.json"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,14 +19,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag:
-          - v1.0.02.00-Beta_version1
-          - v1.0.01.00
+        entry:
+          - tag: v1.0.02.00-Beta_version3
+            ref: main
     steps:
-      - name: 取出该版本的源码
+      - name: 取出源码
         uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.tag }}
+          ref: ${{ matrix.entry.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
@@ -35,10 +36,10 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.22.3
       - name: PyInstaller 打包
         run: pyinstaller MCL.spec --noconfirm --clean
-      - name: 把 MCL.exe 挂到原 Release
+      - name: 把 MCL.exe 挂到指定 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           Get-Item dist\MCL.exe | Select-Object Name, Length
-          gh release upload ${{ matrix.tag }} dist\MCL.exe --clobber
+          gh release upload ${{ matrix.entry.tag }} dist\MCL.exe --clobber
