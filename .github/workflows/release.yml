@@ -23,6 +23,8 @@ jobs:
             pkg: tgz
             asset: MCL-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
+    # macOS 的 runner 经常排队到被取消；它不该拖住 Windows / Linux 的发布
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
