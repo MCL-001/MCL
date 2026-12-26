@@ -14,8 +14,8 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            pkg: zip
-            asset: MCL-windows-x86_64.zip
+            pkg: exe
+            asset: MCL.exe
           - os: macos-latest
             pkg: tgz
             asset: MCL-macos.tar.gz
@@ -39,12 +39,13 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.22.3
       - name: PyInstaller 打包
         run: pyinstaller MCL.spec --noconfirm --clean
-      - name: 打包 Windows 产物（zip）
-        if: matrix.pkg == 'zip'
+      - name: 准备 Windows 产物（直接发 exe，不再打 zip）
+        if: matrix.pkg == 'exe'
         shell: pwsh
         run: |
-          Copy-Item MCL.ico dist\MCL.ico
-          Compress-Archive -Path dist\MCL.exe,dist\MCL.ico -DestinationPath ${{ matrix.asset }} -Force
+          # 图标已经打进 exe 内部，Release 里只挂一个 MCL.exe，点一下就是 exe
+          Copy-Item dist\MCL.exe MCL.exe
+          Get-Item MCL.exe | Select-Object Name, Length
       - name: 打包 macOS / Linux 产物（tar.gz）
         if: matrix.pkg == 'tgz'
         run: tar -czf ${{ matrix.asset }} -C dist MCL
@@ -67,10 +68,11 @@ jobs:
       - name: 创建 / 更新 Release 并挂载产物
         uses: softprops/action-gh-release@v2
         with:
-          # Beta 版：名字带 Beta_versionN，prerelease=true，不占 latest 位
-          # 发正式版时把 name 换成官方版本号、prerelease 改成 false（这样才会成为 latest）
-          name: MCL 1.0.02.00 Beta_version1（构建 269）
+          # 版本名直接取 tag（v1.0.02.00-Beta_version2 之类），不用每次手改
+          # 发布口径：tag 带 Beta 的一律 prerelease=true，不占 latest 位；
+          # 正式版 tag（如 v1.0.03.00）自动 prerelease=false，成为 latest
+          name: MCL ${{ github.ref_name }}
           files: artifacts/**/*
           body_path: CHANGELOG.txt
           generate_release_notes: false
-          prerelease: true
+          prerelease: ${{ contains(github.ref_name, 'Beta') }}

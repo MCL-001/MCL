@@ -80,11 +80,14 @@ def version_game_dir(vid: str) -> Path:
 
 
 def ensure_version_subdirs(vid: str) -> Path:
-    """创建版本隔离目录下的子文件夹(saves/mods/...)。"""
+    """只准备版本隔离目录本身，不预建空的 mods/saves/resourcepacks 等子文件夹。
+
+    这些目录（mods / saves / resourcepacks / datapacks / shaderpacks / config / logs …）
+    游戏或安装器真正用到时会自己创建，提前建一堆空目录只会在打开文件夹时碍眼；
+    需要打开时（界面的「打开文件夹」、导出界面）会按需 mkdir。
+    """
     d = version_game_dir(vid)
-    for sub in ["saves", "mods", "resourcepacks", "datapacks", "shaderpacks",
-                "config", "logs", "screenshots", "crash-reports", "server-resource-packs"]:
-        (d / sub).mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -145,22 +148,15 @@ def ensure_launcher_profile() -> Path:
 
 
 def ensure_dirs() -> None:
-    """创建启动器运行必需的基础目录，并在 .minecraft 里预先建好
-    versions / libraries / assets 等原版标准子目录（空目录，首次下载后填内容）。"""
+    """创建启动器运行必需的基础目录，并在 .minecraft 里预建 versions / libraries / assets
+    这几个原版标准目录。mods / saves / resourcepacks / datapacks / shaderpacks 一律不预建：
+    游戏本体、加载器安装器、MCL 的模组安装都会在真正需要时自己建，空目录只会挡视线。"""
     game = game_dir()
     for p in [
         game,
         game / "versions",
         game / "libraries",
         game / "assets",
-        game / "mods",
-        game / "saves",
-        game / "resourcepacks",
-        game / "datapacks",
-        game / "shaderpacks",
-        game / "config",
-        game / "logs",
-        game / "natives",
         mcl_dir(),
         jdk_dir(),
         mcl_dir() / "cache",
@@ -169,3 +165,33 @@ def ensure_dirs() -> None:
         p.mkdir(parents=True, exist_ok=True)
     # Forge/NeoForge 官方安装器要求游戏目录里有 launcher_profiles.json，否则拒绝安装
     ensure_launcher_profile()
+    prune_empty_content_dirs()
+
+
+# 这些内容目录对启动器自身没有作用，旧版会在每次启动时预先建出来；
+# 现在只清掉「完全空」的，里面有任何文件都原样不动。
+_PRUNE_SUBS = ("mods", "saves", "resourcepacks", "datapacks", "shaderpacks",
+               "config", "logs", "natives", "screenshots", "crash-reports",
+               "server-resource-packs")
+
+
+def prune_empty_content_dirs() -> None:
+    """清掉历史遗留的空内容目录（.minecraft 根目录和各版本隔离目录里的）。
+
+    只删完全空的目录，有任何文件就跳过；失败（被占用、无权限）也静默跳过。
+    """
+    roots = [game_dir()]
+    try:
+        vdir = versions_dir()
+        if vdir.is_dir():
+            roots.extend(p for p in vdir.iterdir() if p.is_dir())
+    except OSError:
+        pass
+    for root in roots:
+        for name in _PRUNE_SUBS:
+            d = root / name
+            try:
+                if d.is_dir() and not any(d.iterdir()):
+                    d.rmdir()
+            except OSError:
+                pass
