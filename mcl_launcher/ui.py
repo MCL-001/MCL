@@ -86,7 +86,7 @@ def _is_hex_color(s: str) -> bool:
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
 MCL_STAGE = "Beta_version2"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "270"
+MCL_BUILD = "271"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
@@ -1337,7 +1337,7 @@ class SplashScreen:
         if broken:
             # 「错误的版本」默认收起：这些版本进不去，别挡着正常版本，需要时手动展开看
             any_ = True
-            self._render_group("错误的版本（无法识别，点此展开）", broken, False,
+            self._render_group("错误的版本", broken, False, color=ERR,
                                note="这些版本缺少 <版本名>.json 或目录不完整，启动器识别不了，无法启动。"
                                     "可以在这一栏里直接删除后重新下载。")
         if not any_:
@@ -1376,14 +1376,14 @@ class SplashScreen:
         bind(getattr(self, "_pick_inner", cv))
         cv.bind("<MouseWheel>", wheel)
 
-    def _render_group(self, title, items, default_open, note=""):
+    def _render_group(self, title, items, default_open, note="", color=ACCENT):
         head = tk.Frame(self._pick_inner, bg=PANEL, cursor="hand2")
         head.pack(fill="x", padx=4, pady=(10, 2))
         arrow = tk.Label(head, text="▼" if default_open else "▶", font=(FONT, 10, "bold"),
-                         fg=ACCENT, bg=PANEL)
+                         fg=color, bg=PANEL)
         arrow.pack(side="left", padx=(2, 6))
         lab = tk.Label(head, text=title + f" ({len(items)})", font=(FONT, 10, "bold"),
-                       fg=ACCENT, bg=PANEL)
+                       fg=color, bg=PANEL)
         lab.pack(side="left")
         body = tk.Frame(self._pick_inner, bg=PANEL)
         if default_open:

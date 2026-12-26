@@ -30,7 +30,15 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=[
+        # PyInstaller 内置 PIL hook 偶尔漏打包 Tkinter 绑定模块，
+        # 缺了它冻结后的 exe 里 `from PIL import Image, ImageTk` 会失败，
+        # 表现为主页头像空白、版本/模组图标全部不显示。显式声明强制打入。
+        "PIL.Image",
+        "PIL.ImageTk",
+        "PIL.ImageDraw",
+        "PIL.ImageColor",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
