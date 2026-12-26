@@ -84,8 +84,10 @@ def _is_hex_color(s: str) -> bool:
     return bool(re.fullmatch(r"#[0-9a-fA-F]{6}", str(s or "")))
 
 FONT = "Microsoft YaHei UI"
-MCL_VERSION = "1.0.01.00"   # 对外版本号（正式版；latest 发布一律不带 Beta 标记）
-MCL_BUILD = "265"
+MCL_VERSION = "1.0.02.00"   # 对外版本号
+MCL_STAGE = "Beta_version1"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "269"
+MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -632,12 +634,14 @@ class SplashScreen:
         if _is_hex_color(cfg.get("fgColor", "")):
             _apply_fg(cfg.get("fgColor"))
         self.top = tk.Toplevel(root)
-        self.top.title(f"MCL {i18n.t('正式版')} {MCL_VERSION}")
+        self.top.title(MCL_TITLE)
         self.top.resizable(True, True)
         self.top.minsize(860, 480)
         self.top.configure(bg=PANEL)
         self.top.protocol("WM_DELETE_WINDOW", self._quit_all)
         self.vid_var = tk.StringVar(value=i18n.t("加载中…"))
+        self.vid_var.trace_add("write", lambda *_: getattr(self, "_hero_title", None)
+                               and self._hero_title.set_text(self.vid_var.get()))
         self.ready_var = tk.StringVar(value=i18n.t("正在加载版本清单…"))
         acc = cfg.get("account", {})
         self.name_var = tk.StringVar(value=acc.get("name", "Steve"))
@@ -719,8 +723,11 @@ class SplashScreen:
         right.pack(side="left", fill="both", expand=True)
         holder = tk.Frame(right, bg=PANEL)
         holder.pack(expand=True)
-        tk.Label(holder, textvariable=self.vid_var, font=("Segoe UI", 30, "bold"),
-                 fg=ACCENT, bg=PANEL).pack()
+        self._hero_title = MarqueeLabel(holder, text=self.vid_var.get(),
+                                        font=("Segoe UI", 30, "bold"),
+                                        fg=ACCENT, bg=PANEL, anchor="center", speed=42,
+                                        height=44)
+        self._hero_title.pack(fill="x", expand=True)
         tk.Label(holder, textvariable=self.ready_var, font=(FONT, 10),
                  fg=FG_DIM, bg=PANEL).pack(pady=(8, 0))
         tk.Label(holder, text="点「启动游戏」即可启动所选版本（已下载的秒开，未下载会自动先下载）",
@@ -744,7 +751,7 @@ class SplashScreen:
 
     def _about(self):
         messagebox.showinfo("关于 MCL", "MineCraftLauncher（MCL）\n"
-                            f"版本: 正式版 {MCL_VERSION} · 构建 {MCL_BUILD}\n\n"
+                            f"版本: {MCL_VERSION} {MCL_STAGE or '正式版'} · 构建 {MCL_BUILD}\n\n"
                             "一个轻量的 Minecraft 启动器：\n"
                             "· 版本下载（正式版 / 预览版 / 远古版 / 愚人节版）\n"
                             "· 模组 / 整合包 / 数据包 / 资源包 / 光影下载\n"
@@ -1212,6 +1219,10 @@ class SplashScreen:
             return photos[key]
         b64 = content.LOADER_ICONS.get(key)
         if not b64:
+            # 没有对应图标的版本（识别不了）统一换成红石方块兜底图
+            key = "unknown"
+            b64 = content.LOADER_ICONS.get("unknown")
+        if not b64:
             return None
         try:
             from PIL import Image, ImageTk
@@ -1243,6 +1254,16 @@ class SplashScreen:
                 vj = json.load(f)
         except Exception:  # noqa: BLE001
             vj = None
+        if not isinstance(vj, dict) or not vj:
+            # 识别不了（没有此版本路径 / json 缺失或损坏）：列表里换成红石兜底图标
+            try:
+                bad = getattr(self, "_pick_bad_versions", None)
+                if bad is None:
+                    bad = set()
+                    self._pick_bad_versions = bad
+                bad.add(vid)
+            except Exception:  # noqa: BLE001
+                pass
         # 整合包版本/指针版本的 json 里没有库，要合并继承链才能看出它其实是 Forge 版本
         if vj and vj.get("inheritsFrom"):
             try:
@@ -1376,6 +1397,7 @@ class SplashScreen:
             t, loader_key, loader = self._pick_info(vid)
         except Exception:  # noqa: BLE001
             t, loader_key, loader = "release", "", ""
+        broken = vid in getattr(self, "_pick_bad_versions", ())
         tlabel = {"release": "正式版", "snapshot": "预览版", "old_beta": "远古版(beta)",
                   "old_alpha": "远古版(alpha)", "april": "愚人节版"}.get(t, str(t))
         sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
@@ -1391,7 +1413,8 @@ class SplashScreen:
         row.pack(fill="x", padx=2, pady=2)
         # 加载器版本用加载器图标；整合包版本名不规范时按继承链里的加载器给图标；
         # 原版才按版本类型给方块图标（草方块/金块/原石/脉冲命令方块）
-        icon_key = parsed[1] if parsed else (loader_key or content.TYPE_ICONS.get(t, "vanilla"))
+        icon_key = ("unknown" if broken
+                    else (parsed[1] if parsed else (loader_key or content.TYPE_ICONS.get(t, "vanilla"))))
         ph = self._loader_icon_photo(icon_key)
         if ph is not None:
             il = tk.Label(row, image=ph, bg=row.cget("bg"))
@@ -1410,26 +1433,11 @@ class SplashScreen:
                   command=lambda v=vid: self._pick_settings(v)).pack(side="left", padx=1)
         text = tk.Frame(row, bg=row.cget("bg"))
         text.pack(side="left", fill="both", expand=True, padx=8, pady=4)
-        tlab = tk.Label(text, text=title, font=(FONT, 10, "bold"), fg=FG, bg=row.cget("bg"), anchor="w")
+        tlab = MarqueeLabel(text, text=title, font=(FONT, 10, "bold"),
+                            fg=FG, bg=row.cget("bg"), anchor="w", speed=30, height=20)
         tlab.pack(fill="x")
         tk.Label(text, text=sub, font=(FONT, 8), fg=FG_DIM, bg=row.cget("bg"), anchor="w").pack(fill="x")
 
-        def _fit(e, lab=tlab, full=title):
-            """按可用宽度把标题裁成「…」，保证右侧按钮始终完整可见。"""
-            try:
-                f = tkfont.Font(font=(FONT, 10, "bold"))
-                avail = max(40, e.width - 4)
-                if f.measure(full) <= avail:
-                    lab.configure(text=full)
-                    return
-                s = full
-                while s and f.measure(s + "…") > avail:
-                    s = s[:-1]
-                lab.configure(text=s + "…")
-            except Exception:  # noqa: BLE001
-                pass
-
-        text.bind("<Configure>", _fit)
         # 整行点哪儿都能选中：递归绑到这一行的每一个子控件（图标、标题、副标题、右侧空白），
         # 只有 ★ / 删除 / 设置 三个按钮保留各自功能
         self._pick_bind_row(row, vid)
@@ -1978,6 +1986,84 @@ def ask_language(root, cfg, force=False):
     return code
 
 
+class BootSplash:
+    """启动进度小窗：在主界面构建期间显示真实百分比。
+
+    单文件 exe 的解压阶段由 PyInstaller 的 splash 顶着，Python 起来之后到主界面
+    出现之间还有一段时间（读配置 / 自检 / 构建几千个控件）。这段时间以前是白屏，
+    看起来像「双击了没反应」；这里用自绘进度条把每一步标出来。
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self._closed = False
+        try:
+            self.win = tk.Toplevel(root)
+        except Exception:  # noqa: BLE001
+            self.win = None
+            return
+        self.win.overrideredirect(True)
+        self.win.configure(bg=PANEL)
+        w, h = 520, 250
+        try:
+            sw = self.win.winfo_screenwidth()
+            sh = self.win.winfo_screenheight()
+        except Exception:  # noqa: BLE001
+            sw, sh = 1280, 800
+        self.win.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 2)))
+        cv = tk.Canvas(self.win, width=w, height=h, bg=PANEL, highlightthickness=0)
+        cv.pack(fill="both", expand=True)
+        cv.create_rectangle(0, 0, w, 4, fill=ACCENT, width=0)
+        cv.create_text(38, 78, text="MCL", anchor="w",
+                       font=("Segoe UI", 44, "bold"), fill=ACCENT)
+        cv.create_text(40, 122, text=i18n.t("轻量 Minecraft 启动器"), anchor="w",
+                       font=(FONT, 11), fill=FG)
+        x0, y0, x1, y1 = 40, 172, w - 40, 180
+        cv.create_rectangle(x0, y0, x1, y1, fill=PANEL2, width=0)
+        self._bar = cv.create_rectangle(x0, y0, x0, y1, fill=ACCENT, width=0)
+        self._geom = (x0, y0, x1, y1)
+        self._msg = cv.create_text(x0, 198, text="", anchor="w",
+                                   font=(FONT, 9), fill=FG_DIM)
+        self._pct = cv.create_text(x1, 198, text="0%", anchor="e",
+                                   font=(FONT, 9), fill=FG_DIM)
+        self.cv = cv
+        self.set(8, i18n.t("正在初始化…"))
+        # Toplevel 创建后不会自动映射：主流程是同步阻塞的，没有 mainloop 驱动，
+        # 只 update_idletasks 的话窗口会一直不显示。这里强制刷一次完整事件循环。
+        try:
+            self.win.deiconify()
+            self.win.lift()
+            self.win.update()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def set(self, pct, msg=None):
+        """推进进度（0~100）。同步阶段无法自动刷新，这里手动 update_idletasks。"""
+        if self._closed or not getattr(self, "win", None):
+            return
+        try:
+            x0, y0, x1, y1 = self._geom
+            pct = max(0, min(100, int(pct)))
+            self.cv.coords(self._bar, x0, y0, x0 + (x1 - x0) * pct / 100.0, y1)
+            self.cv.itemconfig(self._pct, text="%d%%" % pct)
+            if msg:
+                self.cv.itemconfig(self._msg, text=msg)
+            self.win.update_idletasks()
+            self.win.update()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if getattr(self, "win", None):
+                self.win.destroy()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def start_with_splash(root, cfg):
     """创建主窗口(先隐藏) + 启动界面，返回主应用实例(附带 app.splash)"""
     app = MCLApp(root, cfg)
@@ -2027,6 +2113,111 @@ class LogWindow:
 
 
 # ================================================================ 主窗口
+class MarqueeLabel(tk.Canvas):
+    """长文本滚动字幕：放得下就静态显示；放不下就无限循环滚动，
+    移出左侧后从右侧重新进入。窗口最小化时暂停。"""
+
+    def __init__(self, parent, text="", font=None, fg=FG, bg=PANEL, anchor="w",
+                 speed=36, gap=48, **kw):
+        super().__init__(parent, bg=bg, highlightthickness=0, bd=0, **kw)
+        self._text = str(text or "")
+        self._font = tkfont.Font(font=font) if font else tkfont.Font()
+        self._fg = fg
+        self._anchor = anchor
+        self._speed = speed
+        self._gap = gap
+        self._offset = 0.0
+        self._tw = 0
+        self._loop_id = None
+        self._last = 0.0
+        self.bind("<Configure>", lambda e: self._relayout())
+        self.bind("<Destroy>", lambda e: self._loop_stop())
+        self.set_text(self._text)
+
+    def set_text(self, text):
+        self._text = str(text or "")
+        self._offset = 0.0
+        self._relayout()
+
+    def configure(self, **kw):
+        if "fg" in kw:
+            self._fg = kw.pop("fg")
+        if "bg" in kw:
+            super().configure(bg=kw.pop("bg"))
+        if "font" in kw:
+            self._font = tkfont.Font(font=kw.pop("font"))
+        if "anchor" in kw:
+            self._anchor = kw.pop("anchor")
+        if kw:
+            super().configure(**kw)
+        self._relayout()
+
+    def _relayout(self):
+        if not self.winfo_exists():
+            return
+        w = self.winfo_width()
+        self.delete("all")
+        if not self._text or w <= 1:
+            self._loop_stop()
+            return
+        self._tw = self._font.measure(self._text)
+        h = self.winfo_height() or 22
+        if self._tw <= w:
+            self._loop_stop()
+            if self._anchor == "center":
+                x, anc = w / 2, "center"
+            else:
+                x, anc = 0, "w"
+            self.create_text(x, h / 2, text=self._text, font=self._font,
+                             fill=self._fg, anchor=anc)
+            return
+        self._last = time.time()
+        self._loop_start()
+        self._draw_frame()
+
+    def _loop_start(self):
+        if self._loop_id is None:
+            self._loop_id = self.after(30, self._step)
+
+    def _loop_stop(self):
+        if self._loop_id is not None:
+            try:
+                self.after_cancel(self._loop_id)
+            except tk.TclError:
+                pass
+            self._loop_id = None
+
+    def _step(self):
+        self._loop_id = None
+        if not self.winfo_exists():
+            return
+        try:
+            top = self.winfo_toplevel()
+            if top.state() != "iconic":
+                now = time.time()
+                dt = now - self._last
+                self._last = now
+                self._offset -= self._speed * dt
+                total = self._tw + self._gap
+                if -self._offset >= total:
+                    self._offset += total
+                self._draw_frame()
+        except tk.TclError:
+            return
+        if self.winfo_exists():
+            self._loop_id = self.after(30, self._step)
+
+    def _draw_frame(self):
+        self.delete("all")
+        w = self.winfo_width()
+        h = self.winfo_height() or 22
+        x = self._offset
+        while x < w:
+            self.create_text(x, h / 2, text=self._text, font=self._font,
+                             fill=self._fg, anchor="w")
+            x += self._tw + self._gap
+
+
 class MCLApp:
     def __init__(self, root, cfg):
         self.root = root
@@ -2091,7 +2282,7 @@ class MCLApp:
             _apply_accent(cfg.get("accentColor"))
         if _is_hex_color(cfg.get("fgColor", "")):
             _apply_fg(cfg.get("fgColor"))
-        self.root.title(f"MCL {i18n.t('正式版')} {MCL_VERSION}")
+        self.root.title(MCL_TITLE)
         self.root.geometry("1080x700")
         self.root.minsize(980, 640)
         self.root.configure(bg=BG)
@@ -2182,7 +2373,7 @@ class MCLApp:
 
     def _about(self):
         messagebox.showinfo("关于 MCL", "MineCraftLauncher（MCL）\n"
-                            f"版本: 正式版 {MCL_VERSION} · 构建 {MCL_BUILD}\n\n"
+                            f"版本: {MCL_VERSION} {MCL_STAGE or '正式版'} · 构建 {MCL_BUILD}\n\n"
                             "一个轻量的 Minecraft 启动器：\n"
                             "· 版本下载（正式版 / 预览版 / 远古版 / 愚人节版）\n"
                             "· 模组 / 整合包 / 数据包 / 资源包 / 光影下载\n"
@@ -2681,6 +2872,10 @@ class MCLApp:
         if key in photos:
             return photos[key]
         b64 = content.LOADER_ICONS.get(key)
+        if not b64:
+            # 没有对应图标的版本（识别不了）统一换成红石方块兜底图
+            key = "unknown"
+            b64 = content.LOADER_ICONS.get("unknown")
         if not b64:
             return None
         try:
@@ -3527,6 +3722,21 @@ class MCLApp:
     # ---------------- 设置
     def _build_settings(self):
         s = self.tab_settings
+        # 左侧选择栏：普通设置 / 高级设置（样式与下载页左侧导航一致）
+        sbar = tk.Frame(s, bg=PANEL, width=190)
+        sbar.pack(side="left", fill="y")
+        sbar.pack_propagate(False)
+        tk.Label(sbar, text="设置", font=(FONT, 9, "bold"), fg=ACCENT,
+                 bg=PANEL).pack(anchor="w", padx=16, pady=(12, 2))
+        self._settings_mode = tk.StringVar(value="normal")
+        self._settings_tabs = {}
+        for key, text in (("normal", "普通设置"), ("advanced", "高级设置")):
+            btn = tk.Button(sbar, text=text, font=(FONT, 11), bg=PANEL2, fg=FG,
+                            activebackground="#2f3641", activeforeground=FG, relief="flat",
+                            anchor="w", padx=14, pady=8, cursor="hand2",
+                            command=lambda k=key: self._settings_switch(k))
+            btn.pack(fill="x", padx=8, pady=1)
+            self._settings_tabs[key] = btn
         canvas = tk.Canvas(s, bg=BG, highlightthickness=0, bd=0)
         sb = ttk.Scrollbar(s, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=sb.set)
@@ -3547,6 +3757,8 @@ class MCLApp:
         canvas.bind("<MouseWheel>", self._settings_wheel)
 
         frm.pack(fill="both", expand=True, padx=18, pady=14)
+        # 高级设置（与普通设置同在一个滚动区，切换时只显示其中一个）
+        self._settings_adv = tk.Frame(holder, bg=BG)
         # 界面语言
         lfl = tk.LabelFrame(frm, text="界面语言", bg=BG, fg=ACCENT)
         lfl.pack(fill="x", pady=(0, 12))
@@ -3629,7 +3841,7 @@ class MCLApp:
         lfu.pack(fill="x", pady=(0, 12))
         urow = tk.Frame(lfu, bg=BG)
         urow.pack(fill="x", pady=2)
-        tk.Label(urow, text=f"当前版本：正式版 {MCL_VERSION}（构建 {MCL_BUILD}）",
+        tk.Label(urow, text=f"当前版本：{MCL_VERSION} {MCL_STAGE or '正式版'}（构建 {MCL_BUILD}）",
                  font=(FONT, 10), fg=FG, bg=BG).pack(side="left")
         self.update_btn = ttk.Button(urow, text="检查更新", command=self.check_update_now)
         self.update_btn.pack(side="left", padx=(12, 0))
@@ -3735,15 +3947,21 @@ class MCLApp:
         self.page_spin.bind("<FocusOut>", self._page_spin_save)
         tk.Label(prow, text="下载列表总共显示多少页（128~4096 页），每页最多显示 20 条",
                  font=(FONT, 9), fg=FG_DIM, bg=BG).pack(side="left")
+        # ===== 高级设置 =====
+        adv_head = tk.Frame(self._settings_adv, bg=BG)
+        adv_head.pack(fill="x", pady=(0, 12))
+        tk.Label(adv_head, text="高级设置", font=(FONT, 12, "bold"), fg=FG, bg=BG).pack(anchor="w")
+        tk.Label(adv_head, text="这些开关面向进阶用法，改完立即生效；不确定就先别动。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG).pack(anchor="w", pady=(2, 0))
         # MCP 服务器（供外部 AI / vibe-coding 工具调用搜索、下载等功能）
-        lf_mcp = tk.LabelFrame(frm, text="MCP 服务器（供外部 AI 工具调用搜索 / 下载）", bg=BG, fg=ACCENT)
+        lf_mcp = tk.LabelFrame(self._settings_adv, text="MCP 服务器（供外部 AI 工具调用搜索 / 下载）", bg=BG, fg=ACCENT)
         lf_mcp.pack(fill="x", pady=(0, 12))
         self.mcp_var = tk.BooleanVar(value=bool(self.cfg.get("mcpEnabled", False)))
         mrow = tk.Frame(lf_mcp, bg=BG)
         mrow.pack(anchor="w", pady=2)
-        ttk.Checkbutton(mrow, text="启用内置 MCP 服务", variable=self.mcp_var,
+        ttk.Checkbutton(mrow, text="开启", variable=self.mcp_var,
                         command=self._mcp_toggle).pack(side="left")
-        self.mcp_status = tk.Label(mrow, text="", font=(FONT, 9), fg=FG_DIM, bg=BG)
+        self.mcp_status = tk.Label(mrow, text="", font=(FONT, 9, "bold"), fg=FG_DIM, bg=BG)
         self.mcp_status.pack(side="left", padx=(12, 0))
         mprow = tk.Frame(lf_mcp, bg=BG)
         mprow.pack(anchor="w", pady=2)
@@ -3799,6 +4017,10 @@ class MCLApp:
             "程序使用 Python 3.9、Tkinter、PyInstaller、Pillow 等开源组件；"
             "模组资源来自 Modrinth / CurseForge，版权归原作者所有。",
             "源码仓库：https://github.com/MCL-001/MCL",
+            "用户在游戏内、服务器内的行为及其产生的法律后果，由用户自行承担；"
+            "本启动器仅提供本地游戏启动与管理功能，不参与、不控制用户的游戏行为。\n"
+            "若用户利用本启动器从事违法违规活动，开发者有权停止提供服务，"
+            "并保留依法追究相关责任的权利。",
         ]
         for i, line in enumerate(copy_lines):
             tk.Label(copy_body, text=line, font=(FONT, 9),
@@ -3817,6 +4039,27 @@ class MCLApp:
         for para in cc_lines:
             tk.Label(copy_body, text=para, font=(FONT, 8), fg=FG_DIM, bg=BG,
                      justify="left", wraplength=640, anchor="w").pack(anchor="w", pady=2)
+
+        # 默认停在「普通设置」
+        self._settings_switch("normal")
+
+    def _settings_switch(self, which):
+        """切换 普通设置 / 高级设置 两栏内容，默认普通设置。"""
+        for key, btn in getattr(self, "_settings_tabs", {}).items():
+            active = (key == which)
+            btn.configure(bg=ACCENT_DARK if active else PANEL2,
+                          fg="#ffffff" if active else FG,
+                          activebackground=ACCENT_DARK if active else "#2f3641",
+                          activeforeground="#ffffff" if active else FG)
+        self._settings_mode.set(which)
+        self._settings_inner.pack_forget()
+        self._settings_adv.pack_forget()
+        target = self._settings_adv if which == "advanced" else self._settings_inner
+        target.pack(fill="both", expand=True, padx=18, pady=14)
+        try:
+            self._settings_canvas.yview_moveto(0)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _open_curse_key_page(self):
         import webbrowser
@@ -5346,6 +5589,13 @@ class MCLApp:
             pd.close()
         except Exception:  # noqa: BLE001
             pass
+        if getattr(e, "pack_corrupted", False):
+            # 整合包读不出来（下载不完整 / 文件损坏 / 格式认不出）统一一句话
+            msg = content.PACK_CORRUPTED_MSG
+            self.set_status(msg)
+            messagebox.showerror("整合包已损坏", msg, parent=self._visible_parent())
+            self._dl_release()
+            return
         self.set_status(f"{title}: {e}")
         messagebox.showerror(title, str(e), parent=self._visible_parent())
         self._dl_release()
@@ -5811,8 +6061,8 @@ class MCLApp:
     def install_modpack_file(self):
         path = filedialog.askopenfilename(
             parent=self._visible_parent(), title="选择整合包文件",
-            filetypes=[("整合包", "*.mrpack *.zip *.rar"), ("Modrinth 整合包", "*.mrpack"),
-                       ("压缩包", "*.zip *.rar"), ("所有文件", "*.*")])
+            filetypes=[("整合包", "*.mrpack *.zip *.rar *.7z *.zip.001"), ("Modrinth 整合包", "*.mrpack"),
+                       ("压缩包", "*.zip *.rar *.7z"), ("所有文件", "*.*")])
         if not path:
             return
         pd = ProgressDialog(self._visible_parent(), "安装整合包", "正在解压安装…")
@@ -6457,9 +6707,9 @@ class MCLApp:
         self._settings_canvas.yview_scroll(units, "units")
 
     def _in_settings(self, w):
-        t = self._settings_inner
+        targets = {self._settings_inner, getattr(self, "_settings_adv", None)}
         while w is not None:
-            if w is t:
+            if w in targets:
                 return True
             w = getattr(w, "master", None)
         return False
@@ -6569,6 +6819,8 @@ class MCLApp:
             new_gd = gd.get().strip()
             if new_gd and new_gd != str(paths.game_dir()):
                 self.cfg.set("gameDir", new_gd)
+                paths.set_game_dir(new_gd)
+                paths.ensure_dirs()
         self.cfg.save()
         self.update_memory_label()
         # 页数改了的话，让下载页按新页数重新加载
@@ -6598,14 +6850,15 @@ class MCLApp:
     def _mcp_refresh_status(self):
         s = mcp_server.instance()
         if s.is_running():
-            self.mcp_status.configure(text=f"运行中 · 端口 {s.port}", fg=ACCENT)
+            self.mcp_status.configure(text=f"✓ 已开启 · 端口 {s.port}", fg=ACCENT)
             self.mcp_url_var.set(f"http://127.0.0.1:{s.port}/mcp")
         else:
-            self.mcp_status.configure(text="已停止", fg=FG_DIM)
+            self.mcp_status.configure(text="无（未开启）", fg=FG_DIM)
             self.mcp_url_var.set("")
 
     def _mcp_autostart(self):
         if not bool(self.cfg.get("mcpEnabled", False)):
+            self._mcp_refresh_status()
             return
         try:
             mcp_server.instance().start(mcp_server.configured_port())
@@ -7203,8 +7456,10 @@ class VersionSettings:
                     return "没有光影包"
                 return f"已下载 {len(items)} 个：{self._name_list(items)}"
             if key == "saves":
-                n = len([p for p in (gd / "saves").iterdir() if p.is_dir()]) if (gd / "saves").is_dir() else 0
-                return f"共 {n} 个存档" if n else "没有存档"
+                items = [p for p in (gd / "saves").iterdir() if p.is_dir()] if (gd / "saves").is_dir() else []
+                if not items:
+                    return "没有存档"
+                return f"已下载 {len(items)} 个：{self._name_list(items)}"
             if key == "screenshots":
                 n = len(list((gd / "screenshots").glob("*.png"))) if (gd / "screenshots").is_dir() else 0
                 return f"共 {n} 张" if n else "没有截图"
@@ -7292,7 +7547,7 @@ class VersionSettings:
         if pick_key:
             self._pick_agg[pick_key] = v
 
-    def _export_items(self, parent, key, sub, patterns, agg_var):
+    def _export_items(self, parent, key, sub, patterns, agg_var, size_dirs=False):
         """把某个目录里已下载的每个文件/文件夹，列成可勾选的独立子项"""
         self._pick_vars[key] = {}
         self._pick_agg[key] = agg_var
@@ -7303,7 +7558,17 @@ class VersionSettings:
         for p in sorted(d.iterdir()):
             try:
                 if p.is_dir():
-                    rows.append((p.name, "文件夹"))
+                    if size_dirs:
+                        sz = 0
+                        for f in p.rglob("*"):
+                            if f.is_file():
+                                try:
+                                    sz += f.stat().st_size
+                                except OSError:
+                                    pass
+                        rows.append((p.name, human_size(sz)))
+                    else:
+                        rows.append((p.name, "文件夹"))
                 elif any(p.name.endswith(x) for x in patterns):
                     sz = p.stat().st_size
                     txt = f"{sz / 1048576:.1f} MB" if sz >= 1048576 else f"{max(1, sz // 1024)} KB"
@@ -7414,7 +7679,10 @@ class VersionSettings:
         g4 = ("saves", "screenshots", "servers", "launcher")
         gv4 = self._export_group(body, "其他内容", g4, "")
         for k in g4:
-            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv4, gkeys=g4)
+            pk = "saves" if k == "saves" else None
+            self._export_child(body, k, names.get(k, k), self._export_hint(k), gvar=gv4, gkeys=g4, pick_key=pk)
+            if k == "saves":
+                self._export_items(body, k, "saves", (), self._export_vars[k], size_dirs=True)
         for gv, gkeys in ((gv2, g2), (gv3, g3), (gv4, g4)):
             self._sync_export_group(gv, gkeys)
 

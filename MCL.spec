@@ -3,6 +3,9 @@
 
 Windows 专属的联机内核与 VC 运行库、.ico 图标只在 Windows 构建时打入；
 macOS / Linux 构建跳过这些条目，避免 Analysis 因缺文件报错。
+
+upx=False：本机没有安装 UPX，upx=True 实际上一直被静默跳过；显式关掉，
+避免以后装了 UPX 反而把运行时再压一层、拖慢每次启动的解包。
 """
 import sys
 
@@ -13,6 +16,8 @@ if IS_WIN:
     binaries = [
         ('mcl_launcher/assets/terracotta/terracotta.exe', 'assets/terracotta'),
         ('mcl_launcher/assets/terracotta/VCRUNTIME140.DLL', 'assets/terracotta'),
+        # 内置 UnRAR：玩家没装 WinRAR / 7-Zip 也能解 .rar 整合包（RAR4 + RAR5）
+        ('mcl_launcher/assets/unrar/UnRAR.exe', 'assets/unrar'),
     ]
 
 datas = [
@@ -45,7 +50,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,

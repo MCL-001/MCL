@@ -488,6 +488,39 @@ def modrinth_project_dependencies(project_id: str) -> list:
 
 
 # ---------------------------------------------------------------- 整合包安装
+PACK_CORRUPTED_MSG = "此整合包已损坏，请检查下载路径有没有问题"
+
+
+class PackCorrupted(Exception):
+    """整合包读不出来：下载不完整、文件损坏、格式认不出。界面据此弹统一提示。"""
+
+    pack_corrupted = True
+
+    def __init__(self, msg: str = PACK_CORRUPTED_MSG):
+        super().__init__(msg or PACK_CORRUPTED_MSG)
+
+
+def archive_kind(pack_path) -> str:
+    """按文件头（不是扩展名）判断压缩格式，认不出返回 unknown。
+
+    改了扩展名的整合包、下载一半的文件也能如实认出来，不被后缀骗。
+    """
+    try:
+        with open(pack_path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return "unknown"
+    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+        return "zip"
+    if head[:7] == b"Rar!\x1a\x07\x00":
+        return "rar"          # RAR 4.x
+    if head[:8] == b"Rar!\x1a\x07\x01\x00":
+        return "rar5"         # RAR 5.x 起
+    if head[:6] == b"7z\xbc\xaf\x27\x1c":
+        return "7z"
+    return "unknown"
+
+
 def _unique_pack_dir(base_name: str) -> Path:
     """整合包实例目录放在 .minecraft\\versions 下（和版本列表同一处），重名自动加 (2)(3)。"""
     vdir = paths.versions_dir()
@@ -501,23 +534,50 @@ def _unique_pack_dir(base_name: str) -> Path:
     return cand
 
 
+def _drop_broken_install(inst_dir) -> None:
+    """解压中途发现包坏了：把刚建的半成品实例目录删掉，不留垃圾。"""
+    if not inst_dir:
+        return
+    try:
+        shutil.rmtree(str(inst_dir), ignore_errors=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def install_modpack_file(pack_path: Path, name: str = None, progress=None,
-                         cache_dir: Path = None) -> dict:
-    """安装本地整合包(.mrpack / .zip / .rar)，返回实例记录 {name, dir, mc}"""
+                         cache_dir: Path = None, _depth: int = 0) -> dict:
+    """安装本地整合包(.mrpack / .zip / .rar / .7z)，返回实例记录 {name, dir, mc}
+
+    格式按文件头识别，不靠扩展名：zip 直接读，rar/7z 先解压成临时 zip 再走同一套逻辑。
+    认不出或读不动一律抛 PackCorrupted，界面提示「此整合包已损坏，请检查下载路径有没有问题」。
+    """
     pack_path = Path(pack_path)
-    if pack_path.suffix.lower() == ".rar":
-        tmp_zip = rar_to_zip(pack_path)
+    kind = archive_kind(pack_path)
+    if kind != "zip" and _depth == 0:
+        tmp_zip = _ar_to_zip(pack_path)
         try:
-            return install_modpack_file(tmp_zip, name=name, progress=progress, cache_dir=cache_dir)
+            return install_modpack_file(tmp_zip, name=name or pack_path.stem,
+                                        progress=progress, cache_dir=cache_dir, _depth=1)
         finally:
             shutil.rmtree(tmp_zip.parent, ignore_errors=True)
     cache_dir = cache_dir or (paths.mcl_dir() / "cache" / "packs")
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    with zipfile.ZipFile(pack_path) as z:
-        names = z.namelist()
+    try:
+        z = zipfile.ZipFile(pack_path)
+    except Exception:  # noqa: BLE001  不是 zip / 下载不完整：中心目录都读不出来
+        raise PackCorrupted()
+    inst_dir = None
+    with z:
+        try:
+            names = z.namelist()
+        except Exception:  # noqa: BLE001
+            raise PackCorrupted()
         if "modrinth.index.json" in names:
-            index = json.loads(z.read("modrinth.index.json").decode("utf-8"))
+            try:
+                index = json.loads(z.read("modrinth.index.json").decode("utf-8"))
+            except Exception:  # noqa: BLE001  索引写坏了 / 解压出来是半截
+                raise PackCorrupted()
             inst_name = name or index.get("name") or pack_path.stem
             inst_dir = _unique_pack_dir(inst_name)
             inst_dir.mkdir(parents=True, exist_ok=True)
@@ -544,17 +604,21 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
                     if progress:
                         progress(f"跳过失败文件 {fpath}", done, total)
             # overrides 解压
-            for m in z.infolist():
-                if m.is_dir():
-                    continue
-                if m.filename.startswith("overrides/"):
-                    rel = m.filename[len("overrides/"):]
-                    if not rel:
+            try:
+                for m in z.infolist():
+                    if m.is_dir():
                         continue
-                    out = inst_dir / rel
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    with z.open(m) as src, open(out, "wb") as dst:
-                        dst.write(src.read())
+                    if m.filename.startswith("overrides/"):
+                        rel = m.filename[len("overrides/"):]
+                        if not rel:
+                            continue
+                        out = inst_dir / rel
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        with z.open(m) as src, open(out, "wb") as dst:
+                            dst.write(src.read())
+            except Exception:  # noqa: BLE001  CRC 错 / 数据被截断
+                _drop_broken_install(inst_dir)
+                raise PackCorrupted()
             deps = index.get("dependencies") or {}
             mc = deps.get("minecraft", "")
         else:
@@ -562,18 +626,22 @@ def install_modpack_file(pack_path: Path, name: str = None, progress=None,
             inst_name = name or pack_path.stem
             inst_dir = _unique_pack_dir(inst_name)
             inst_dir.mkdir(parents=True, exist_ok=True)
-            members = [m for m in z.infolist() if not m.is_dir()]
-            total = len(members)
-            for i, m in enumerate(members):
-                rel = m.filename
-                if rel.startswith(("./", "/")) or rel.startswith("META-INF"):
-                    continue
-                out = inst_dir / rel
-                out.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(m) as src, open(out, "wb") as dst:
-                    dst.write(src.read())
-                if progress:
-                    progress(f"解压 {rel}", i, total)
+            try:
+                members = [m for m in z.infolist() if not m.is_dir()]
+                total = len(members)
+                for i, m in enumerate(members):
+                    rel = m.filename
+                    if rel.startswith(("./", "/")) or rel.startswith("META-INF"):
+                        continue
+                    out = inst_dir / rel
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(m) as src, open(out, "wb") as dst:
+                        dst.write(src.read())
+                    if progress:
+                        progress(f"解压 {rel}", i, total)
+            except Exception:  # noqa: BLE001  CRC 错 / 数据被截断
+                _drop_broken_install(inst_dir)
+                raise PackCorrupted()
             mc = ""
             deps = {}
 
@@ -612,18 +680,175 @@ def _rar_tool():
     return None
 
 
-def _extract_tool():
+def _bundled_unrar():
+    """打包时塞进 exe 的 UnRAR（assets/unrar/UnRAR.exe）。
+
+    这样别人电脑上没装 WinRAR / 7-Zip 也能直接解 .rar 整合包。
+    """
+    import sys
+    name = "UnRAR.exe" if oscompat.IS_WINDOWS else "unrar"
+    cands = []
+    mei = getattr(sys, "_MEIPASS", None)
+    if mei:
+        cands.append(Path(mei) / "assets" / "unrar" / name)
+    here = Path(__file__).resolve().parent
+    cands.append(here / "assets" / "unrar" / name)
+    cands.append(here.parent / "assets" / "unrar" / name)
+    for c in cands:
+        try:
+            if c.is_file():
+                return str(c)
+        except OSError:
+            continue
+    return None
+
+
+def _extract_tools():
+    """可用的解压程序，按优先级返回 [(路径, 类型)]。类型：unrar / 7z / bsdtar。"""
     import shutil
-    for name in ("7z", "7za", "unrar", "UnRAR"):
+    out = []
+
+    def add(path, kind):
+        if not path:
+            return
+        try:
+            if not Path(str(path)).is_file():
+                return
+        except OSError:
+            return
+        for p, _k in out:
+            if os.path.normcase(str(p)) == os.path.normcase(str(path)):
+                return
+        out.append((str(path), kind))
+
+    # 1) 内置 UnRAR：不依赖用户装任何解压软件，RAR4/RAR5 都能读
+    add(_bundled_unrar(), "unrar")
+    # 2) 系统里现成的 unrar / 7z
+    for name in ("unrar", "UnRAR", "7z", "7za"):
         w = shutil.which(name)
         if w:
-            return w
+            add(w, "unrar" if "unrar" in Path(w).name.lower() else "7z")
     if oscompat.IS_WINDOWS:
-        for p in (r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe",
-                  r"C:\Program Files\WinRAR\UnRAR.exe", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"):
-            if Path(p).is_file():
-                return p
-    return None
+        for p, kind in ((r"C:\Program Files\WinRAR\UnRAR.exe", "unrar"),
+                        (r"C:\Program Files (x86)\WinRAR\UnRAR.exe", "unrar"),
+                        (r"C:\Program Files\7-Zip\7z.exe", "7z"),
+                        (r"C:\Program Files (x86)\7-Zip\7z.exe", "7z")):
+            add(p, kind)
+    # 3) 系统自带 bsdtar（Windows 10 1803+ / macOS 都有，能读 RAR4）
+    st = shutil.which("bsdtar") or shutil.which("tar")
+    if st:
+        add(st, "bsdtar")
+    elif oscompat.IS_WINDOWS:
+        add(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe"), "bsdtar")
+    return out
+
+
+def _extract_tool():
+    """兼容旧调用：返回第一个可用的解压程序路径。"""
+    tools = _extract_tools()
+    return tools[0][0] if tools else None
+
+
+def _decode_console(data) -> str:
+    """把解压工具的字节输出转成能看的文本，不因编码问题抛异常。"""
+    if not data:
+        return ""
+    if isinstance(data, str):
+        return data
+    for enc in ("utf-8", "gbk", "mbcs" if oscompat.IS_WINDOWS else "latin-1"):
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def _run_extract(tool: str, kind: str, pack_path: Path, dest: Path):
+    """用指定工具把一个压缩包解到 dest，返回 (是否成功, 输出文本, 退出码)。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    base = Path(tool).name.lower()
+    if kind == "unrar":
+        cmd = [tool, "x", "-y", "-o+", str(pack_path), str(dest) + os.sep]
+    elif kind == "7z":
+        cmd = [tool, "x", "-y", f"-o{dest}", str(pack_path)]
+    elif base.startswith("tar") or base.startswith("bsdtar"):
+        cmd = [tool, "-xf", str(pack_path), "-C", str(dest)]
+    else:
+        cmd = [tool, "x", "-y", str(pack_path), str(dest) + os.sep]
+    flags = 0x08000000 if oscompat.IS_WINDOWS else 0
+    try:
+        # 不用 text=True：UnRAR 在中文系统上是 GBK/OEM 输出，按 utf-8 解码会抛异常
+        proc = subprocess.run(cmd, capture_output=True,
+                              creationflags=flags, timeout=1800)
+    except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001
+        return False, str(e), -1
+    out = _decode_console(proc.stderr) + _decode_console(proc.stdout)
+    ok = proc.returncode in (0, 1) and any(dest.iterdir())
+    return ok, out, proc.returncode
+
+
+def extract_archive(pack_path, dest) -> None:
+    """把一个整合包压缩包（zip/rar/rar5/7z）解到 dest 目录。
+
+    认不出格式、损坏、解压报 CRC 错误一律抛 PackCorrupted，界面统一提示。
+    """
+    pack_path, dest = Path(pack_path), Path(dest)
+    if not pack_path.is_file():
+        raise PackCorrupted()
+    kind = archive_kind(pack_path)
+    if kind == "unknown":
+        raise PackCorrupted()
+    dest.mkdir(parents=True, exist_ok=True)
+    if kind == "zip":
+        try:
+            with zipfile.ZipFile(pack_path) as z:
+                bad = z.testzip()
+                if bad:
+                    raise PackCorrupted()
+                z.extractall(dest)
+        except PackCorrupted:
+            raise
+        except Exception:  # noqa: BLE001  损坏/截断/加密
+            raise PackCorrupted()
+        return
+    last = ""
+    tried = False
+    for tool, tkind in _extract_tools():
+        if kind in ("rar", "rar5") and tkind == "7z" and Path(tool).name.lower().startswith("7za"):
+            continue
+        tried = True
+        ok, out, code = _run_extract(tool, tkind, pack_path, dest)
+        if ok:
+            return
+        last = (out or "")[-400:]
+        # 密码保护、CRC 错误、空包：换个工具也一样，直接判定损坏
+        if tkind == "unrar" and code in (3, 10, 11):
+            break
+    if not tried:
+        raise RuntimeError("没找到可用的解压组件，无法读取这个压缩包")
+    raise PackCorrupted()
+
+
+def _ar_to_zip(pack_path: Path):
+    """把非 zip 的整合包（rar 等）解到临时目录再压成临时 zip，好复用 zip 安装逻辑。"""
+    pack_path = Path(pack_path)
+    tmp = Path(tempfile.mkdtemp(prefix="mcl_pack_"))
+    try:
+        extract_archive(pack_path, tmp / "unpacked")
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    out_zip = tmp / "_pack.zip"
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in (tmp / "unpacked").rglob("*"):
+            if p.is_file():
+                z.write(p, p.relative_to(tmp / "unpacked").as_posix())
+    return out_zip
+
+
+def rar_to_zip(pack_path: Path):
+    """把 .rar 整合包解到临时目录再压成临时 zip，好复用 zip 安装逻辑。返回临时 zip 路径。"""
+    return _ar_to_zip(pack_path)
 
 
 def _walk_files(root: Path, arc_base: str, out, pattern=None):
@@ -699,7 +924,9 @@ def collect_export(vid, game_dir, version_dir, opts, launcher_exe=None):
     if opts.get("screenshots"):
         _walk_files(gd / "screenshots", "screenshots", files)
     if opts.get("saves"):
-        _walk_files(gd / "saves", "saves", files)
+        lst = []
+        _walk_files(gd / "saves", "saves", lst)
+        files.extend(_sel(lst, pick.get("saves")))
     if opts.get("servers"):
         p = gd / "servers.dat"
         if p.is_file():
@@ -740,15 +967,15 @@ def write_export_pack(files, dest, fmt, meta=None, progress=None):
         if fmt == "rar":
             rar = _rar_tool()
             if not rar:
-                raise RuntimeError("没找到 WinRAR 的 Rar.exe，装个 WinRAR 或改选 .zip")
+                raise RuntimeError("导出 .rar 需要装 WinRAR（Rar.exe）；读 .rar 整合包不用装，改选 .zip 也行")
             if dest.exists():
                 dest.unlink()
             dest.parent.mkdir(parents=True, exist_ok=True)
             proc = subprocess.run([rar, "a", "-r", "-idq", "-m3", str(dest), "*"],
-                                  cwd=str(stage), capture_output=True, text=True,
+                                  cwd=str(stage), capture_output=True,
                                   creationflags=0x08000000)
             if proc.returncode not in (0, 1) or not dest.exists():
-                raise RuntimeError(f"Rar.exe 打包失败：{(proc.stderr or proc.stdout or '')[:300]}")
+                raise RuntimeError(f"Rar.exe 打包失败：{_decode_console(proc.stderr or proc.stdout)[:300]}")
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.exists():
@@ -766,27 +993,8 @@ def write_export_pack(files, dest, fmt, meta=None, progress=None):
 
 
 def rar_to_zip(pack_path: Path):
-    """把 .rar 整合包解到临时目录再压成临时 zip，好复用 zip 安装逻辑。返回临时 zip 路径。"""
-    tool = _extract_tool()
-    if not tool:
-        raise RuntimeError("没找到 WinRAR / 7-Zip，无法读取 .rar 整合包")
-    pack_path = Path(pack_path)
-    tmp = Path(tempfile.mkdtemp(prefix="mcl_rar_"))
-    if tool.lower().endswith("unrar.exe"):
-        cmd = [tool, "x", "-y", str(pack_path), str(tmp) + os.sep]
-    else:
-        cmd = [tool, "x", "-y", f"-o{tmp}", str(pack_path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True,
-                          creationflags=0x08000000)
-    if proc.returncode != 0:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise RuntimeError(f"解压 .rar 失败：{(proc.stderr or proc.stdout or '')[:300]}")
-    out_zip = tmp / "_pack.zip"
-    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in tmp.rglob("*"):
-            if p.is_file() and p != out_zip:
-                z.write(p, p.relative_to(tmp).as_posix())
-    return out_zip
+    """兼容旧调用名：把 .rar 整合包转成临时 zip。"""
+    return _ar_to_zip(pack_path)
 
 
 # ---------------------------------------------------------------- CurseForge(可选，需 API 密钥)
@@ -1182,6 +1390,8 @@ LOADER_ICONS = {
     "april": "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",
     "legacy": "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",
     "snapshot": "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",
+    # 识别不了的版本（json 缺失/损坏、图标匹配不上）统一回退的红石方块兜底图标
+    "unknown": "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",
 }
 
 

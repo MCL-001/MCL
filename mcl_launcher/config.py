@@ -40,6 +40,8 @@ DEFAULT = {
     "accentColor": "",             # 界面强调色（#rrggbb），空用默认绿
     "fgColor": "",                 # 字体（前景）颜色（#rrggbb），空用默认白
     "theme": "dark",               # 昼夜主题：dark=夜晚 / light=白天
+    "mcpEnabled": False,           # 内置 MCP 服务（仅 127.0.0.1），默认关闭
+    "mcpPort": 7319,               # MCP 端口
 }
 
 

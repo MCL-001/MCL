@@ -7,6 +7,7 @@ Copyright (c) Burning_TNT），通过它的本地 HTTP 接口（127.0.0.1 随机
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,8 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from . import paths
 
 import tkinter as tk
 
@@ -41,8 +44,12 @@ EXCEPTION_TEXT = {
 DIFFICULTY_TEXT = {"EASIEST": "很顺畅", "SIMPLE": "顺畅", "MEDIUM": "一般", "TOUGH": "较吃力", "UNKNOWN": "未知"}
 
 
-def find_core():
-    """内置联机内核的位置：打包后在 _MEIPASS/assets/terracotta，源码运行时在包目录。"""
+def _core_name():
+    return "terracotta.exe" if os.name == "nt" else "terracotta"
+
+
+def _bundled_dir():
+    """打包后在 _MEIPASS/assets/terracotta；源码运行时在包目录。"""
     cands = []
     if getattr(sys, "frozen", False):
         cands.append(Path(getattr(sys, "_MEIPASS", "")) / "assets" / "terracotta")
@@ -50,10 +57,65 @@ def find_core():
     cands.append(here / "assets" / "terracotta")
     cands.append(here.parent / "assets" / "terracotta")
     for c in cands:
-        exe = c / ("terracotta.exe" if os.name == "nt" else "terracotta")
+        if (c / _core_name()).exists():
+            return c
+    return None
+
+
+def _stable_dir() -> Path:
+    """固定目录：exe 旁边的 MCL/assets/terracotta，路径长期不变。"""
+    return paths.mcl_dir() / "assets" / "terracotta"
+
+
+def find_core():
+    """返回固定目录下的联机内核；首次启动把内置组件复制过去。
+
+    单文件打包每次都解压到新的 _MEI 临时目录，路径会变，Windows 防火墙
+    记住的放行规则对不上，导致每次弹窗。复制到固定目录后路径长期不变，
+    规则只需允许一次。
+    """
+    src = _bundled_dir()
+    if src is None:
+        return None
+    dst = _stable_dir()
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        for name in os.listdir(src):
+            s = src / name
+            d = dst / name
+            if s.is_file() and (not d.exists() or d.stat().st_size != s.stat().st_size):
+                shutil.copy2(s, d)
+        exe = dst / _core_name()
         if exe.exists():
             return str(exe)
-    return None
+    except Exception:  # noqa: BLE001
+        pass
+    fallback = src / _core_name()
+    return str(fallback) if fallback.exists() else None
+
+
+def _ensure_firewall_rule(exe: str) -> None:
+    """Windows：有权限时预置「专用网络」放行规则；无权限则跳过，
+    由用户在弹窗里点一次允许（固定路径下之后不会再问）。"""
+    if os.name != "nt" or not exe:
+        return
+    try:
+        import ctypes
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            return
+        rule_name = "MCL Terracotta"
+        show = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
+        if show.returncode == 0 and rule_name in (show.stdout or ""):
+            return
+        subprocess.run(
+            ["netsh", "advfirewall", "firewall", "add", "rule",
+             f"name={rule_name}", "dir=in", "action=allow",
+             f"program={exe}", "enable=yes", "profile=private"],
+            capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _lock_port():
@@ -101,6 +163,7 @@ class Core:
         if not exe:
             self.error = "找不到内置联机组件（assets/terracotta）"
             return False
+        _ensure_firewall_rule(exe)
         pf = Path(tempfile.gettempdir()) / "mcl_terracotta_port.json"
         try:
             pf.unlink()

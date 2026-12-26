@@ -6,6 +6,24 @@ import os
 import sys
 
 
+def _splash_msg(text: str) -> None:
+    """更新单文件打包时的启动画面文字（源码运行 / 没有 splash 时静默跳过）。"""
+    try:
+        import pyi_splash  # type: ignore
+        if pyi_splash.is_alive():
+            pyi_splash.update_text(text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _splash_close() -> None:
+    try:
+        import pyi_splash  # type: ignore
+        pyi_splash.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _setup_logging():
     from . import paths
     logging.basicConfig(
@@ -171,16 +189,20 @@ def _integritycheck() -> int:
 
 
 def _acquire_single_instance():
-    """单实例互斥锁（Windows msvcrt 文件锁）。重复启动时返回 False。"""
+    """单实例互斥锁：Windows 走 msvcrt，POSIX（Linux/macOS）走 fcntl。重复启动时返回 False。"""
     global _LOCK_FILE
-    import msvcrt
     from . import paths
     try:
         p = paths.cache_dir() / "mcl.lock"
         p.parent.mkdir(parents=True, exist_ok=True)
         f = open(str(p), "w")
         try:
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.lockf(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             f.close()
             return False
@@ -227,13 +249,16 @@ def run_gui() -> int:
 
     from . import config, paths, ui
 
+    _splash_msg("正在检查启动器状态…")
     if not _acquire_single_instance():
+        _splash_close()
         tk.messagebox.showwarning(
             "MCL 已在运行",
             "检测到 MCL 已经在运行。\n请切换到已打开的窗口；若窗口无响应，请先关闭它再重新启动。",
         )
         return 0
 
+    _splash_msg("正在读取配置…")
     cfg = config.Config(paths.config_path())
     _gd = cfg.get("gameDir")
     if _gd:
@@ -245,12 +270,18 @@ def run_gui() -> int:
     root = tk.Tk()
     root.withdraw()
 
+    # 启动进度窗：覆盖「Python 起来 → 主界面出现」这段白屏
+    boot = ui.BootSplash(root)
+    boot.set(25, "正在准备目录…")
+
     # 静默自检：源码被改/被删自动恢复，.git 缺失或损坏自动重建，图标缺失自动补齐（失败也不挡启动）
+    boot.set(40, "正在自检…")
     try:
         from . import integrity
         integrity.run()
     except Exception:  # noqa: BLE001
         logging.getLogger("mcl.main").exception("启动自检异常，已忽略")
+    boot.set(55, "正在加载图标…")
     _apply_app_icon(root)
 
     def _exc_cb(exc, val, tb):
@@ -263,6 +294,7 @@ def run_gui() -> int:
     root.report_callback_exception = _exc_cb
 
     # 进入后先确认界面语言（首次运行弹框选择 14 种语言之一，之后自动读取配置）
+    boot.set(62, "正在加载语言…")
     ui.ask_language(root, cfg)
 
     if not cfg.get("firstRunDone"):
@@ -272,10 +304,17 @@ def run_gui() -> int:
         if all(java.is_installed(v) for v in java.SUPPORTED_JDK):
             cfg.set("firstRunDone", True)
             cfg.save()
-            ui.start_with_splash(root, cfg)
+            boot.set(85, "正在构建界面…")
+            try:
+                ui.start_with_splash(root, cfg)
+            finally:
+                boot.set(100, "就绪")
+                boot.close()
+                _splash_close()
             root.mainloop()
             return 0
 
+        boot.close()
         do = tk.messagebox.askyesno(
             "MCL · 首次使用",
             "是否下载JDK？\n\n将下载所有 JAVA 版本所需要的 JDK\n（JDK8 / JDK17 / JDK21 / JDK25）到：\nMCL\\JDK\\JDK8~25\n\n选择「是」开始下载安装；选择「否」将直接退出。",
@@ -304,6 +343,7 @@ def run_gui() -> int:
             cfg.save()
             pd.close()
             uimod.start_with_splash(root, cfg)
+            _splash_close()
 
         def on_err(e):
             pd.close()
@@ -315,7 +355,13 @@ def run_gui() -> int:
         root.mainloop()
         return 0
 
-    ui.start_with_splash(root, cfg)
+    boot.set(85, "正在构建界面…")
+    try:
+        ui.start_with_splash(root, cfg)
+    finally:
+        boot.set(100, "就绪")
+        boot.close()
+        _splash_close()
     root.mainloop()
     return 0
 

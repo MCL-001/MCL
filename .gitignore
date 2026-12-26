@@ -6,3 +6,4 @@ dist/
 *.log
 logs/
 config.json
+.git-broken-*

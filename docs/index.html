@@ -326,19 +326,19 @@
 <main class="wrap">
 
   <div class="hero">
-    <span class="badge"><span class="dot"></span> 正式版 1.0.01.00 · 构建 265</span>
+    <span class="badge"><span class="dot"></span> Beta 1.0.02.00 Beta_version1 · 构建 269</span>
     <h1>MCL，<em>轻</em>到能塞进任何一台电脑的<br>Minecraft 启动器</h1>
     <p class="lead">单文件 exe，不用装 Python、不用装 Java 环境检测工具。双击就能下版本、装 Forge / Fabric、找模组和光影，界面密度按 PCL2 的手感来做。</p>
     <div class="actions">
-      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">
-        ⬇ 下载 Windows 版 <span style="font-weight:400;opacity:.75">25.1 MB</span>
+      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL-windows-x86_64.zip">
+        ⬇ 下载 Windows 版 <span style="font-weight:400;opacity:.75">25.4 MB</span>
       </a>
       <a class="btn btn-alt" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
     </div>
     <div class="meta-line">Windows 64 位 · 免安装 · 完全免费 · 开源仓库 <code>MCL-001/MCL</code></div>
 
     <div class="stats">
-      <div class="stat"><b>25.1 MB</b><span>单文件，内置联机内核</span></div>
+      <div class="stat"><b>25.4 MB</b><span>单文件，内置联机内核与 UnRAR</span></div>
       <div class="stat"><b>2 源</b><span>Modrinth + CurseForge</span></div>
       <div class="stat"><b>5+</b><span>Forge / Fabric / Quilt / NeoForge / OptiFine</span></div>
       <div class="stat"><b>0 元</b><span>免费发布，无广告无捆绑</span></div>
@@ -391,16 +391,20 @@
     </div>
     <div class="dl">
       <div class="dl-main">
-        <h3>MCL Windows 版 · 构建 265</h3>
+        <h3>MCL Windows 版 · 构建 269（Beta）</h3>
         <p class="sub">Windows 64 位，压缩包内含 MCL.exe 与图标；解压后双击 exe 运行，启动器数据放在 exe 同目录。</p>
         <div class="dl-list">
           <div class="dl-item">
-            <div><div class="t">主下载（GitHub Release）</div><div class="d">26,302,032 字节 · 最新构建，含联机内核</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">下载</a>
+            <div><div class="t">主下载（GitHub Release）</div><div class="d">Beta 预发布版 · 内置 UnRAR，没装 WinRAR 也能解 .rar 整合包</div></div>
+            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL-windows-x86_64.zip">下载</a>
           </div>
           <div class="dl-item">
             <div><div class="t">没有 Release 页也能下</div><div class="d">直达同一份压缩包，国内网络稍慢时可重试</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">打开页面</a>
+            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version1">打开页面</a>
+          </div>
+          <div class="dl-item">
+            <div><div class="t">要稳定正式版</div><div class="d">正式版 1.0.01.00，走 latest 通道</div></div>
+            <a href="https://github.com/MCL-001/MCL/releases/latest">最新正式版</a>
           </div>
           <div class="dl-item">
             <div><div class="t">源码包（main 分支 zip）</div><div class="d">Python 3.9+，pip install Pillow 后 python mcl_entry.py</div></div>
@@ -410,7 +414,7 @@
         <div class="sha">
           SHA256 校验值（PowerShell：<code>Get-FileHash MCL-windows-x86_64.zip -Algorithm SHA256</code>）
           <div class="sha-box">
-            <input id="sha" readonly value="4a40c45e1bbed85191a3a41134c16ed11b9bccd921acf96a3b19bfc75891c811">
+            <input id="sha" readonly value="见 Release 页（本次 Beta 由 GitHub Actions 现场构建）">
             <button id="copy">复制</button>
           </div>
         </div>
@@ -521,6 +525,10 @@
   <div class="wrap foot">
     <div>MCL · MineCraftLauncher · 免费发布 · 与 Mojang / Microsoft 无关联</div>
     <div>制作者：MCL（主）· 豆包（副）　·　<a href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">源码</a> · <a href="https://github.com/MCL-001/MCL/issues" target="_blank" rel="noopener">反馈</a></div>
+    <div style="margin-top:8px;max-width:900px;line-height:1.7">
+      用户在游戏内、服务器内的行为及其产生的法律后果，由用户自行承担；本启动器仅提供本地游戏启动与管理功能，不参与、不控制用户的游戏行为。
+      若用户利用本启动器从事违法违规活动，开发者有权停止提供服务，并保留依法追究相关责任的权利。
+    </div>
   </div>
 </footer>
 
@@ -536,13 +544,23 @@
     <div id="verReleases">
       <div class="ver">
         <div class="ver-top">
-          <span class="ver-name">正式版 1.0.01.00</span>
-          <span class="tag">最新</span>
+          <span class="ver-name">Beta 1.0.02.00 Beta_version1</span>
+          <span class="tag">最新 Beta</span>
         </div>
-        <div class="ver-meta"><span>构建 265</span><span>25.1 MB</span><span>2026-12-15</span></div>
+        <div class="ver-meta"><span>构建 269</span><span>25.4 MB</span><span>2026-12-26</span><span>预发布</span></div>
         <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL-windows-x86_64.zip">下载 zip</a>
+          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL-windows-x86_64.zip">下载 zip</a>
           <a class="plain" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">源码 zip</a>
+        </div>
+      </div>
+      <div class="ver">
+        <div class="ver-top">
+          <span class="ver-name">正式版（latest 通道）</span>
+          <span class="tag old">正式版</span>
+        </div>
+        <div class="ver-meta"><span>1.0.01.00 · 构建 265</span><span>长期稳定版</span></div>
+        <div class="ver-actions">
+          <a class="plain" href="https://github.com/MCL-001/MCL/releases/latest">最新正式版</a>
         </div>
       </div>
     </div>

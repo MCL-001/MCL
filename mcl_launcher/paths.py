@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """MCL 启动器 - 路径管理"""
+import json
 import os
 import sys
 from pathlib import Path
@@ -108,14 +109,63 @@ def log_path() -> Path:
     return mcl_dir() / "logs" / "mcl.log"
 
 
+def launcher_profiles_path() -> Path:
+    """Mojang / Forge 安装器认的启动器档案文件（游戏目录根）。"""
+    return game_dir() / "launcher_profiles.json"
+
+
+def ensure_launcher_profile() -> Path:
+    """确保 launcher_profiles.json 存在（MCL 自己不用，但安装器要）。
+
+    Forge / NeoForge 官方安装器带 --installClient 时，会先检查目标目录里有没有
+    这份档案；缺了就直接退出码 1，打印
+    「There is no minecraft launcher profile in "...", you need to run the launcher first!」
+    MCL 不依赖它，所以以前从没生成过 —— 玩家删过这个文件、或在干净目录里装加载器时
+    就会撞上这个莫名其妙的报错。这里补一个最小合法文件；已经有的一律不动。
+    """
+    p = launcher_profiles_path()
+    if not p.exists():
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({
+                "profiles": {},
+                "settings": {
+                    "enableSnapshots": False,
+                    "enableAdvanced": False,
+                    "keepLauncherOpen": False,
+                    "showGameLog": False,
+                    "showMenu": False,
+                    "soundOn": False,
+                },
+                "version": 3,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+    return p
+
+
 def ensure_dirs() -> None:
-    """仅创建启动器运行必需的基础目录；
-    versions/libraries/assets/mods 等游戏目录按需在下载/安装/启动时生成。"""
+    """创建启动器运行必需的基础目录，并在 .minecraft 里预先建好
+    versions / libraries / assets 等原版标准子目录（空目录，首次下载后填内容）。"""
+    game = game_dir()
     for p in [
-        game_dir(),
+        game,
+        game / "versions",
+        game / "libraries",
+        game / "assets",
+        game / "mods",
+        game / "saves",
+        game / "resourcepacks",
+        game / "datapacks",
+        game / "shaderpacks",
+        game / "config",
+        game / "logs",
+        game / "natives",
         mcl_dir(),
         jdk_dir(),
         mcl_dir() / "cache",
         mcl_dir() / "logs",
     ]:
         p.mkdir(parents=True, exist_ok=True)
+    # Forge/NeoForge 官方安装器要求游戏目录里有 launcher_profiles.json，否则拒绝安装
+    ensure_launcher_profile()

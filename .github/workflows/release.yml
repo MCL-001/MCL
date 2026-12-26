@@ -65,8 +65,10 @@ jobs:
       - name: 创建 / 更新 Release 并挂载产物
         uses: softprops/action-gh-release@v2
         with:
-          name: MCL 1.0.01.00（构建 265）
+          # Beta 版：名字带 Beta_versionN，prerelease=true，不占 latest 位
+          # 发正式版时把 name 换成官方版本号、prerelease 改成 false（这样才会成为 latest）
+          name: MCL 1.0.02.00 Beta_version1（构建 269）
           files: artifacts/**/*
           body_path: CHANGELOG.txt
           generate_release_notes: false
-          prerelease: false
+          prerelease: true
