@@ -1,7 +1,0 @@
-{
-  "purpose": "触发 backfill-exe 工作流：用 main 的最新源码重打 MCL.exe，替换 Beta_version3 里那版头像有问题的包",
-  "targets": [
-    { "tag": "v1.0.02.00-Beta_version3", "ref": "main" }
-  ],
-  "run_at": "2026-12-26T21:45:00+08:00"
-}
