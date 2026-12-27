@@ -86,15 +86,12 @@ jobs:
         with:
           path: artifacts
       - name: 只截取当前版本的更新说明
-        # CHANGELOG.txt 按版本倒序累积：Release 正文只保留最上面当前版本这一段，
-        # 下一个「构建 N 更新说明」标题之前的内容全部丢掉
+        # CHANGELOG.txt 按版本倒序累积，是给人看的纯文本（硬折行 + 「·」子项）。
+        # 直接当正文贴上去，GitHub 会把换行合掉挤成一大段，所以由
+        # tools/release_body.py 截出最上面当前版本那一段，再重排成
+        # 「## 标题 + **N. 小标题** + 列表项」，每段之间留空行。
         run: |
-          awk '
-            /^构建 [0-9]+ 更新说明/ { if (seen++) exit }
-            /^=+$/ { next }
-            { print }
-          ' CHANGELOG.txt | sed '/^[[:space:]]*$/N;/^\n$/D' > RELEASE_BODY.md
-          cat RELEASE_BODY.md
+          python tools/release_body.py CHANGELOG.txt RELEASE_BODY.md
       - name: 创建 / 更新 Release 并挂载产物
         uses: softprops/action-gh-release@v2
         with:
