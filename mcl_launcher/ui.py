@@ -18,7 +18,7 @@ from tkinter import filedialog, font as tkfont, messagebox, scrolledtext, simple
 from urllib.parse import quote as _urllib_quote
 from pathlib import Path
 
-from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, manifest as mf, mcp_server, moddeps, net, oscompat, paths, skin
+from . import auth, badges, config as mclconfig, content, i18n, install, java, lan, launch, legacy, manifest as mf, mcp_server, moddeps, net, oscompat, paths, skin
 from .download_center import DownloadCenter
 
 ACC_LABEL = {"offline": "离线", "ms": "正版(微软)", "yggdrasil": "LittleSkin/第三方"}
@@ -1455,6 +1455,14 @@ class SplashScreen:
             sub = "无法识别（缺少版本 json 或目录不完整）"
         else:
             sub = tlabel + (f", {loader}" if loader else "") if tlabel else (loader or "原版")
+            if not loader and not broken:
+                # 老版本标上它能用哪些「以前加载器」（Babric/Ornithe/Rift/NilLoader/ModLoader）
+                try:
+                    lm = legacy.names_for(vid)
+                except Exception:  # noqa: BLE001
+                    lm = ""
+                if lm:
+                    sub += f" · 可装 {lm}"
 
         title = vid
         parsed = content.parse_loader_vid(vid)
@@ -2868,6 +2876,18 @@ class MCLApp:
         self._loader_status = tk.Label(f, text="在左侧「原版游戏」列表里选一个版本，会自动带到这里",
                                        font=(FONT, 9), fg=FG_DIM, bg=BG, anchor="w")
         self._loader_status.pack(fill="x", padx=16)
+        # 两组加载器：现在加载器（默认）/ 以前加载器（只服务老版本）
+        era = tk.Frame(f, bg=BG)
+        era.pack(fill="x", padx=14, pady=(8, 2))
+        self._loader_era = "now"
+        self._loader_era_btns = {}
+        for _k, _t in (("now", "现在加载器"), ("old", "以前加载器")):
+            _b = tk.Button(era, text=_t, font=(FONT, 10), relief="flat", bd=0, padx=14, pady=5,
+                           command=lambda kk=_k: self._loader_switch_era(kk))
+            _b.pack(side="left", padx=(0, 6))
+            self._loader_era_btns[_k] = _b
+        self._loader_era_hint = tk.Label(era, text="", font=(FONT, 9), fg=FG_DIM, bg=BG, anchor="w")
+        self._loader_era_hint.pack(side="left", padx=(8, 0))
         # 底部操作栏必须先 pack（side=bottom），否则会被下面 expand 的列表挤得看不见
         bottom = tk.Frame(f, bg=BG)
         bottom.pack(side="bottom", fill="x", padx=14, pady=(4, 8))
@@ -2878,8 +2898,14 @@ class MCLApp:
         self._loader_msg = tk.Label(f, text="", font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left",
                                     wraplength=920, anchor="w")
         self._loader_msg.pack(side="bottom", fill="x", padx=16, pady=(0, 8))
-        box = tk.Frame(f, bg=BG)
-        box.pack(fill="both", expand=True, padx=14, pady=4)
+        holder = tk.Frame(f, bg=BG)
+        holder.pack(fill="both", expand=True, padx=14, pady=4)
+        box = tk.Frame(holder, bg=BG)
+        box.place(x=0, y=0, relwidth=1, relheight=1)
+        self._loader_box_now = box
+        oldbox = tk.Frame(holder, bg=BG)
+        oldbox.place(x=0, y=0, relwidth=1, relheight=1)
+        self._loader_box_old = oldbox
         self._loader_rows = {}
         self._loader_photos = {}
         loader_names = [("fabric", "Fabric"), ("forge", "Forge"), ("neoforge", "NeoForge"),
@@ -2915,8 +2941,92 @@ class MCLApp:
                 tk.Label(outer, text="⚠ 警告此加载器为测试版，请勿加载 Fabric 模组",
                          font=(FONT, 9), fg=WARN, bg=PANEL2, anchor="w").pack(
                     fill="x", padx=(44, 8), pady=(0, 4))
+        # ---- 以前加载器：只给老版本用，没有统一版本查询接口，标出可用性 + 官方安装页
+        tk.Label(oldbox, text="这些加载器只给老版本用，官方没有统一的版本查询接口："
+                              "下面标出你选的游戏版本能不能用，点右边「打开安装页」去下载，"
+                              "jar 放进 mods 文件夹即可（部分需要改 jar，见各自说明）。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=900,
+                 anchor="w").pack(fill="x", pady=(0, 6))
+        self._legacy_rows = {}
+        for _d in legacy.LEGACY_LOADERS:
+            outer = tk.Frame(oldbox, bg=PANEL2)
+            outer.pack(fill="x", pady=3)
+            row = tk.Frame(outer, bg=PANEL2)
+            row.pack(fill="x")
+            ph = self._loader_icon_photo(_d["key"])
+            if ph is not None:
+                tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(8, 0))
+            tk.Label(row, text=_d["name"], font=(FONT, 11), fg=FG, bg=PANEL2,
+                     width=20, anchor="w").pack(side="left", padx=(4, 4))
+            st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 10), fg=FG_DIM,
+                          bg=PANEL2, width=32, anchor="w")
+            st.pack(side="left")
+            tk.Button(row, text="打开安装页", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
+                      relief="flat", padx=10, pady=3,
+                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=8)
+            tk.Label(outer, text=_d["note"], font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
+                     anchor="w").pack(fill="x", padx=(44, 8), pady=(0, 4))
+            self._legacy_rows[_d["key"]] = {"state": st}
+        try:
+            self.ver_var.trace_add("write", lambda *a: self._legacy_refresh())
+        except Exception:  # noqa: BLE001
+            pass
+        self._loader_switch_era("now")
+        self._legacy_refresh()
         self.root.after(150, self._loader_fill_latest)
         self.root.after(600, self._migrate_version_names)
+
+    def _loader_switch_era(self, key):
+        """在「现在加载器」和「以前加载器」之间切换，默认停在现在加载器。"""
+        self._loader_era = "old" if key == "old" else "now"
+        box = self._loader_box_old if self._loader_era == "old" else self._loader_box_now
+        try:
+            box.tkraise()
+        except Exception:  # noqa: BLE001
+            pass
+        for k, b in getattr(self, "_loader_era_btns", {}).items():
+            on = (k == self._loader_era)
+            try:
+                b.configure(bg=ACCENT_DARK if on else PANEL2, fg="#ffffff" if on else FG)
+            except Exception:  # noqa: BLE001
+                pass
+        hint = getattr(self, "_loader_era_hint", None)
+        if hint is not None:
+            hint.configure(text="（老版本专用，一键安装请切回「现在加载器」）"
+                           if self._loader_era == "old" else "")
+        self._legacy_refresh()
+
+    def _legacy_open(self, d):
+        try:
+            webbrowser.open(d["url"])
+            self.set_status(f"已在浏览器打开 {d['name']} 的官方页面")
+        except Exception as e:  # noqa: BLE001
+            messagebox.showinfo("提示", f"打不开浏览器：{e}", parent=self._visible_parent())
+
+    def _legacy_refresh(self, mcver=None):
+        """按当前选中的游戏版本，给「以前加载器」的每一行标上可用/不可用。"""
+        rows = getattr(self, "_legacy_rows", None)
+        if not rows:
+            return
+        if mcver is None:
+            try:
+                mcver = self.ver_var.get()
+            except Exception:  # noqa: BLE001
+                mcver = ""
+        mcver = str(mcver or "").strip()
+        for k, r in rows.items():
+            d = legacy.BY_KEY.get(k)
+            if not d:
+                continue
+            try:
+                if not mcver:
+                    r["state"].configure(text=f"支持 {d['support']}", fg=FG_DIM)
+                elif legacy.matches(d, mcver):
+                    r["state"].configure(text=f"✔ {mcver} 可用", fg=ACCENT)
+                else:
+                    r["state"].configure(text=f"此版本不支持（支持 {d['support']}）", fg=WARN)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _loader_icon_photo(self, key, size=26):
         photos = getattr(self, "_loader_photos", None)
@@ -3110,6 +3220,7 @@ class MCLApp:
             r["cb"].configure(state="disabled")
             r["vers"] = []
         self._loader_status.configure(text=f"正在查询 {mcver} 支持的加载器…")
+        self._legacy_refresh(mcver)
         self._query_results = {}
         jobs = (("fabric", lambda: content.fabric_loader_versions(mcver)),
                 ("forge", lambda: content.forge_versions(mcver)),
@@ -3141,6 +3252,7 @@ class MCLApp:
     def _loader_query_done(self):
         mcver = self.ver_var.get().strip()
         self._loader_status.configure(text=f"{mcver} 加载器查询完成")
+        self._legacy_refresh(mcver)
         n_ok = 0
         for k, r in self._loader_rows.items():
             st, val = self._query_results.get(k, ("err", "无结果"))
@@ -3204,6 +3316,13 @@ class MCLApp:
             if v and v != "不选择加载器" and not v.endswith("不兼容"):
                 picked.append((k, v))
         if not picked:
+            if getattr(self, "_loader_era", "now") == "old":
+                messagebox.showinfo(
+                    "提示",
+                    "「以前加载器」没有一键安装：点对应行的「打开安装页」下载后把 jar 放进 mods。"
+                    "\n要一键装加载器请切回「现在加载器」。",
+                    parent=self._visible_parent())
+                return
             messagebox.showinfo("提示", "请先把某个加载器的版本下拉从「不选择加载器」改成要装的版本", parent=self._visible_parent())
             return
         # 两两兼容检查：不兼容的组合不允许一起装
