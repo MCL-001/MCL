@@ -1,751 +1,459 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="pill" data-motion>
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCL · 轻量 Minecraft 启动器 — 下载</title>
-<meta name="description" content="MCL 是一个轻量的 Minecraft 启动器，单文件、免安装、启动快，支持 Forge / Fabric / NeoForge / OptiFine 与 Modrinth、CurseForge 双源下载。">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%230f1a14'/%3E%3Crect x='10' y='10' width='18' height='18' fill='%234ade80'/%3E%3Crect x='36' y='10' width='18' height='18' fill='%2316a34a'/%3E%3Crect x='10' y='36' width='18' height='18' fill='%2316a34a'/%3E%3Crect x='36' y='36' width='18' height='18' fill='%234ade80'/%3E%3C/svg%3E">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MCL：单文件的 Minecraft 启动器</title>
+<meta name="description" content="MCL 是一个单文件的 Windows Minecraft 启动器，免安装，支持 Forge、Fabric、Quilt、NeoForge、OptiFine，Modrinth 与 CurseForge 双源搜索模组、整合包与光影。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MCL：单文件的 Minecraft 启动器">
+<meta property="og:description" content="免安装的 Windows Minecraft 启动器，下载版本、装加载器、找模组和光影，一个窗口完成。">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b1210'/%3E%3Crect x='10' y='10' width='18' height='18' fill='%234ade80'/%3E%3Crect x='36' y='10' width='18' height='18' fill='%2316a34a'/%3E%3Crect x='10' y='36' width='18' height='18' fill='%2316a34a'/%3E%3Crect x='36' y='36' width='18' height='18' fill='%234ade80'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0b1210">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chivo:wght@400..700&family=Chivo+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<link rel="stylesheet" href="assets/moments/pinned-chapters/moment.css">
+<link rel="stylesheet" href="assets/moments/cursor-spotlight/moment.css">
 <style>
-  :root{
-    --bg:#0b1210;
-    --bg2:#101a16;
-    --panel:#131f1a;
-    --line:#22352c;
-    --fg:#e6f0ea;
-    --dim:#93a89c;
-    --green:#3ddc84;
-    --green2:#1f9d57;
-    --shadow:0 14px 40px rgba(0,0,0,.45);
+  :root {
+    --p-bg: #0b1210; --p-surface: #131b19; --p-ink: #e6f0ea; --p-muted: #98a19c;
+    --p-accent: #3ddc84; --p-accent-ink: #0b1210; --p-action: #3ddc84; --p-action-ink: #0b1210;
+    --ground-bg: #131b19; --ground-surface: #1c2623; --ground-ink: #e6f0ea; --ground-muted: #98a19c; --ground-accent: #3ddc84;
+    --p-inv-bg: #e6f0ea; --p-inv-surface: #d4ded8; --p-inv-ink: #0b1210; --p-inv-muted: #545c59;
+    --p-inv-accent: #0b1210; --p-inv-accent-ink: #e6f0ea; --p-inv-action: #0b1210; --p-inv-action-ink: #e6f0ea;
+    --font-display: "Chivo", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-text: "Chivo", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-mono: "Chivo Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --display-weight: 400;
+    --display-tracking: -0.03em;
+    --display-tracking-xl: -0.04em;
+    --ly-scale: 0.96;
   }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{
-    margin:0;background:
-      radial-gradient(1000px 500px at 12% -8%, rgba(61,220,132,.14), transparent 60%),
-      radial-gradient(800px 420px at 92% 4%, rgba(31,157,87,.12), transparent 60%),
-      var(--bg);
-    color:var(--fg);
-    font-family:"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
-    line-height:1.65;-webkit-font-smoothing:antialiased;
-  }
-  a{color:inherit;text-decoration:none}
-  .wrap{max-width:1080px;margin:0 auto;padding:0 22px}
-
-  /* 顶部导航 */
-  header{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:rgba(11,18,16,.72);border-bottom:1px solid var(--line)}
-  .nav{display:flex;align-items:center;gap:14px;height:62px}
-  .logo{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.5px}
-  .logo-mark{width:26px;height:26px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px}
-  .logo-mark span{background:var(--green);border-radius:2px}
-  .logo-mark span:nth-child(2),.logo-mark span:nth-child(3){background:var(--green2)}
-  .nav-links{display:flex;gap:6px;margin-left:auto}
-  .nav-links a{font-size:14px;color:var(--dim);padding:7px 11px;border-radius:8px}
-  .nav-links a:hover{color:var(--fg);background:rgba(255,255,255,.05)}
-  .ghost{border:1px solid var(--line);border-radius:10px;padding:8px 13px;font-size:13px;color:var(--fg)}
-  .ghost:hover{border-color:var(--green);color:var(--green)}
-
-  /* Hero */
-  .hero{padding:64px 0 44px}
-  .badge{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--green);
-    border:1px solid rgba(61,220,132,.35);background:rgba(61,220,132,.08);padding:6px 12px;border-radius:999px}
-  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
-  h1{font-size:44px;line-height:1.2;margin:20px 0 14px;letter-spacing:-.5px}
-  h1 em{font-style:normal;color:var(--green)}
-  .lead{font-size:17px;color:var(--dim);max-width:620px;margin:0 0 26px}
-  .actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-  .btn{display:inline-flex;align-items:center;gap:9px;padding:13px 20px;border-radius:12px;font-weight:700;font-size:15px;border:1px solid transparent;transition:.18s}
-  .btn-main{background:linear-gradient(180deg,#46e58f,#1f9d57);color:#08150f;box-shadow:0 8px 24px rgba(61,220,132,.28)}
-  .btn-main:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(61,220,132,.36)}
-  .btn-alt{border-color:var(--line);color:var(--fg);background:rgba(255,255,255,.03)}
-  .btn-alt:hover{border-color:var(--green);color:var(--green)}
-  .meta-line{margin-top:14px;font-size:13px;color:var(--dim)}
-  .meta-line code{background:rgba(255,255,255,.06);padding:2px 6px;border-radius:6px;color:#cfe8da}
-
-  /* 数据条 */
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:34px 0 0}
-  .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
-  .stat b{display:block;font-size:20px;color:var(--green)}
-  .stat span{font-size:12.5px;color:var(--dim)}
-
-  /* 区块 */
-  section{padding:56px 0}
-  .sec-head{margin-bottom:26px}
-  .sec-head h2{font-size:26px;margin:0 0 6px}
-  .sec-head p{margin:0;color:var(--dim);font-size:14.5px}
-
-  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;transition:.2s}
-  .card:hover{border-color:rgba(61,220,132,.45);transform:translateY(-3px);box-shadow:var(--shadow)}
-  .card h3{font-size:15.5px;margin:10px 0 7px}
-  .card p{font-size:13.5px;color:var(--dim);margin:0}
-  .ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:17px;
-    background:rgba(61,220,132,.12);border:1px solid rgba(61,220,132,.25)}
-
-  /* 下载卡 */
-  .dl{display:grid;grid-template-columns:1.15fr 1fr;gap:16px}
-  .dl-main{background:linear-gradient(160deg,#142019,#0f1a15);border:1px solid rgba(61,220,132,.4);border-radius:18px;padding:26px;box-shadow:var(--shadow)}
-  .dl-main h3{margin:0 0 4px;font-size:18px}
-  .dl-main .sub{color:var(--dim);font-size:13px;margin:0 0 18px}
-  .dl-list{display:flex;flex-direction:column;gap:10px}
-  .dl-item{display:flex;align-items:center;gap:12px;justify-content:space-between;
-    background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-  .dl-item .t{font-size:14px;font-weight:600}
-  .dl-item .d{font-size:12px;color:var(--dim)}
-  .dl-item a{font-size:13px;color:var(--green);border:1px solid rgba(61,220,132,.35);padding:7px 12px;border-radius:9px;white-space:nowrap}
-  .dl-item a:hover{background:rgba(61,220,132,.12)}
-  .sha{margin-top:16px;font-size:12px;color:var(--dim)}
-  .sha-box{display:flex;gap:8px;margin-top:6px}
-  .sha-box input{flex:1;background:#0a1310;border:1px solid var(--line);color:#a9c7b8;border-radius:9px;padding:9px 11px;
-    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
-  .sha-box button{background:rgba(61,220,132,.14);border:1px solid rgba(61,220,132,.35);color:var(--green);
-    border-radius:9px;padding:0 14px;font-size:13px;cursor:pointer}
-  .sha-box button:hover{background:rgba(61,220,132,.22)}
-
-  /* 步骤 */
-  .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;counter-reset:s}
-  .step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;position:relative}
-  .step::before{counter-increment:s;content:counter(s);position:absolute;top:-11px;left:16px;
-    width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font-size:12px;font-weight:800;
-    background:var(--green);color:#08150f}
-  .step h4{margin:6px 0 6px;font-size:14.5px}
-  .step p{margin:0;font-size:13px;color:var(--dim)}
-
-  /* FAQ */
-  .faq{display:flex;flex-direction:column;gap:10px}
-  .q{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-  .q > button{width:100%;text-align:left;background:none;border:0;color:var(--fg);font:inherit;font-size:14.5px;
-    padding:15px 18px;display:flex;justify-content:space-between;gap:12px;cursor:pointer}
-  .q .a{display:none;padding:0 18px 16px;font-size:13.5px;color:var(--dim)}
-  .q.open .a{display:block}
-  .q .sign{color:var(--green);font-weight:700}
-  .q.open .sign{transform:rotate(45deg)}
-
-  footer{border-top:1px solid var(--line);padding:30px 0 44px;color:var(--dim);font-size:13px}
-  .foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
-  .foot a{color:var(--green)}
-
-  /* 右侧版本抽屉 */
-  .drawer-tab{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:70;
-    background:linear-gradient(180deg,#46e58f,#1f9d57);color:#08150f;font-weight:800;font-size:13px;
-    border-radius:12px 0 0 12px;padding:16px 9px;cursor:pointer;writing-mode:vertical-rl;letter-spacing:2px;
-    box-shadow:0 8px 26px rgba(0,0,0,.4);border:0;font-family:inherit}
-  .drawer-tab:hover{filter:brightness(1.06)}
-  .drawer{position:fixed;top:0;right:0;height:100%;width:390px;max-width:92vw;z-index:80;
-    background:#0d1713;border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.5);
-    transform:translateX(102%);transition:transform .28s cubic-bezier(.22,.61,.36,1);display:flex;flex-direction:column}
-  .drawer.open{transform:translateX(0)}
-  .drawer-head{display:flex;align-items:center;gap:10px;padding:18px 20px;border-bottom:1px solid var(--line)}
-  .drawer-head h3{margin:0;font-size:16px}
-  .drawer-head span{font-size:12px;color:var(--dim)}
-  .drawer-close{margin-left:auto;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--fg);
-    width:30px;height:30px;border-radius:9px;cursor:pointer;font-size:15px;line-height:1}
-  .drawer-close:hover{border-color:var(--green);color:var(--green)}
-  .ver-list{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
-  .ver{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
-  .ver:hover{border-color:rgba(61,220,132,.45)}
-  .ver-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .ver-name{font-size:14.5px;font-weight:700}
-  .tag{font-size:11px;padding:2px 7px;border-radius:6px;border:1px solid rgba(61,220,132,.4);color:var(--green)}
-  .tag.old{border-color:var(--line);color:var(--dim)}
-  .ver-meta{font-size:12px;color:var(--dim);margin:7px 0 10px;display:flex;gap:10px;flex-wrap:wrap}
-  .ver-actions{display:flex;gap:8px}
-  .ver-actions a{flex:1;text-align:center;font-size:12.5px;padding:8px 10px;border-radius:9px;
-    border:1px solid rgba(61,220,132,.35);color:var(--green);background:rgba(61,220,132,.08)}
-  .ver-actions a:hover{background:rgba(61,220,132,.2)}
-  .ver-actions a.plain{border-color:var(--line);color:var(--dim);background:none}
-  .drawer-foot{padding:12px 18px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
-  .drawer-foot a{color:var(--green)}
-  /* ===== 液态玻璃主题 ===== */
-  body{background:#050b09;position:relative;overflow-x:hidden;
-    background-image:
-      radial-gradient(110vmax 80vmax at 6% -12%, rgba(0,229,160,.22), transparent 62%),
-      radial-gradient(90vmax 70vmax at 98% 4%, rgba(0,150,255,.20), transparent 64%),
-      radial-gradient(90vmax 80vmax at 52% 112%, rgba(123,97,255,.24), transparent 66%)}
-  .lq-bg{position:fixed;inset:-14vmax;z-index:-3;pointer-events:none;overflow:hidden}
-  .lq-bg .blob{position:absolute;border-radius:50%;filter:blur(64px);opacity:.85;mix-blend-mode:screen;
-    animation:floaty 30s ease-in-out infinite alternate}
-  .lq-bg .b1{width:66vmax;height:66vmax;left:-18vmax;top:-22vmax;
-    background:radial-gradient(circle at 42% 38%,#19f0a6,#046b46 56%,transparent 70%)}
-  .lq-bg .b2{width:58vmax;height:58vmax;right:-16vmax;top:2vmax;
-    background:radial-gradient(circle at 55% 45%,#00c2ff,#075e8c 56%,transparent 72%);animation-duration:34s;animation-delay:-6s}
-  .lq-bg .b3{width:64vmax;height:64vmax;left:14vmax;bottom:-30vmax;
-    background:radial-gradient(circle at 50% 50%,#8f7bff,#2a1d84 56%,transparent 72%);opacity:.68;animation-duration:40s;animation-delay:-16s}
-  .lq-bg .b4{width:44vmax;height:44vmax;right:4vmax;bottom:-14vmax;
-    background:radial-gradient(circle at 50% 50%,#ff7ad9,#8c1f66 58%,transparent 74%);opacity:.42;animation-duration:26s;animation-delay:-9s}
-  @keyframes floaty{
-    0%{transform:translate3d(0,0,0) scale(1)}
-    50%{transform:translate3d(4vmax,-3vmax,0) scale(1.12)}
-    100%{transform:translate3d(-3vmax,4vmax,0) scale(.94)}
-  }
-  .lq-bg::after{content:"";position:absolute;inset:0;
-    background:radial-gradient(120vmax 95vmax at 50% 18%,rgba(5,12,10,.32),rgba(5,12,10,.72) 64%,rgba(5,12,10,.9))}
-  .lq-noise{position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:.045;mix-blend-mode:overlay;
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
-  .lq-spec{position:fixed;left:0;top:0;width:640px;height:640px;margin:-320px 0 0 -320px;z-index:-1;
-    pointer-events:none;border-radius:50%;transform:translate3d(var(--x,50vw),var(--y,30vh),0);opacity:.20;
-    background:radial-gradient(circle,rgba(255,255,255,.14),rgba(255,255,255,.04) 40%,transparent 64%);
-    transition:transform .35s cubic-bezier(.2,.7,.3,1)}
-
-  /* 玻璃基材：亮面磨砂 + 镜面高光边（Apple 液态玻璃手感） */
-  header{position:sticky;top:0;z-index:60;padding:12px 0 6px;
-    background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-  .nav{height:58px;padding:0 8px 0 16px;gap:8px;border-radius:999px;
-    background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.07) 62%,rgba(255,255,255,.11));
-    border:1px solid rgba(255,255,255,.22);
-    backdrop-filter:blur(26px) saturate(195%) brightness(1.06);-webkit-backdrop-filter:blur(26px) saturate(195%) brightness(1.06);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.6),inset 0 -1px 0 rgba(255,255,255,.12),
-      0 12px 32px -10px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.16)}
-  .card,.stat,.step,.q,.dl-item,.ver,.credit{
-    position:relative;border-radius:26px;border:1px solid rgba(255,255,255,.20);
-    background:
-      radial-gradient(130% 110% at 16% -18%,rgba(255,255,255,.34),rgba(255,255,255,.10) 34%,rgba(255,255,255,.02) 58%,transparent 78%),
-      linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.045) 55%,rgba(255,255,255,.075));
-    backdrop-filter:blur(30px) saturate(200%) brightness(1.05);-webkit-backdrop-filter:blur(30px) saturate(200%) brightness(1.05);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.58),inset 0 -1.5px 0 rgba(255,255,255,.14),
-      inset 1.5px 0 0 rgba(255,255,255,.20),inset -1.5px 0 0 rgba(255,255,255,.12),
-      0 18px 42px -16px rgba(0,0,0,.62),0 0 26px rgba(255,255,255,.04);
-    transition:transform .28s cubic-bezier(.2,.7,.3,1),box-shadow .28s;
-  }
-  .card:hover,.stat:hover,.step:hover,.ver:hover,.credit:hover{transform:translateY(-4px) scale(1.006);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.72),inset 0 -1.5px 0 rgba(255,255,255,.16),
-      0 28px 56px -18px rgba(0,0,0,.66),0 0 36px rgba(120,255,190,.10)}
-  .dl-main{position:relative;border-radius:30px;border:1px solid rgba(255,255,255,.26);
-    background:
-      radial-gradient(120% 100% at 14% -20%,rgba(255,255,255,.36),rgba(255,255,255,.09) 38%,transparent 76%),
-      linear-gradient(160deg,rgba(46,208,122,.22),rgba(255,255,255,.05) 55%,rgba(255,255,255,.09));
-    backdrop-filter:blur(34px) saturate(210%) brightness(1.07);-webkit-backdrop-filter:blur(34px) saturate(210%) brightness(1.07);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.62),inset 0 -1.5px 0 rgba(160,255,205,.18),
-      0 24px 60px -18px rgba(0,0,0,.62),0 0 60px rgba(61,220,132,.14)}
-  .badge{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(61,220,132,.14));
-    border:1px solid rgba(255,255,255,.30);
-    backdrop-filter:blur(18px) saturate(190%);-webkit-backdrop-filter:blur(18px) saturate(190%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 20px -8px rgba(0,0,0,.4)}
-  .ico{border-radius:15px;background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.06));
-    border:1px solid rgba(255,255,255,.28);
-    backdrop-filter:blur(14px) saturate(190%);-webkit-backdrop-filter:blur(14px) saturate(190%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px -6px rgba(0,0,0,.45)}
-  .btn{border-radius:999px}
-  .btn-main{background:linear-gradient(180deg,#8bfcc3,#2ed07a 46%,#0f7a43);
-    border:1px solid rgba(255,255,255,.55);color:#04200f;
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -9px 20px rgba(3,70,40,.38),
-      0 16px 36px -10px rgba(46,208,122,.55),0 0 0 .5px rgba(255,255,255,.2)}
-  .btn-main:hover{transform:translateY(-2px);
-    box-shadow:inset 0 1.5px 0 #fff,inset 0 -9px 20px rgba(3,70,40,.32),
-      0 22px 48px -10px rgba(46,208,122,.65)}
-  .btn-alt,.ghost{border-radius:999px;color:#f2fff8;
-    background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(10,22,17,.28));
-    border:1px solid rgba(255,255,255,.26);
-    backdrop-filter:blur(24px) saturate(195%);-webkit-backdrop-filter:blur(24px) saturate(195%);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.10),
-      0 10px 26px -10px rgba(0,0,0,.5)}
-  .btn-alt:hover,.ghost:hover{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(24,120,72,.24));
-    border-color:rgba(190,255,220,.5);color:#eafff2}
-  .nav-links a{background:transparent;border:0;border-radius:999px;color:rgba(238,251,245,.8)}
-  .nav-links a:hover{background:rgba(255,255,255,.12);color:#fff}
-  .sha-box input{border-radius:14px;background:rgba(4,12,9,.34);border:1px solid rgba(255,255,255,.18);
-    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#c6f2dc}
-  .sha-box button{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.05));
-    border:1px solid rgba(255,255,255,.26);color:#f2fff8;backdrop-filter:blur(16px) saturate(190%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
-  .sha-box button:hover{background:rgba(61,220,132,.26);border-color:rgba(190,255,220,.5);color:#eafff2}
-  .dl-item{border-radius:20px}
-  .dl-item a{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04));
-    border-color:rgba(255,255,255,.26);backdrop-filter:blur(14px) saturate(190%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
-  .q{border-radius:22px}
-  .step{border-radius:24px}
-  /* 制作者 */
-  .credits{display:flex;gap:14px;flex-wrap:wrap}
-  .credit{flex:1;min-width:220px;padding:18px 22px;display:flex;flex-direction:column;gap:5px}
-  .credit .role{font-size:12.5px;letter-spacing:.08em;color:var(--dim)}
-  .credit .name{font-size:19px;font-weight:800;letter-spacing:.02em;
-    background:linear-gradient(180deg,#ffffff,#bfe9d2);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .credit .name small{font-size:12px;font-weight:500;color:var(--dim);-webkit-text-fill-color:var(--dim)}
-  .credit-main{border-color:rgba(190,255,220,.34)}
-  footer{background:linear-gradient(180deg,transparent,rgba(255,255,255,.04));border-top:1px solid rgba(255,255,255,.10)}
-
-  /* 抽屉与标签也玻璃化 */
-  .drawer{border-radius:0;background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(10,20,16,.40));
-    backdrop-filter:blur(36px) saturate(200%) brightness(1.06);-webkit-backdrop-filter:blur(36px) saturate(200%) brightness(1.06);
-    border-left:1px solid rgba(255,255,255,.22);
-    box-shadow:-26px 0 64px rgba(0,0,0,.55),inset 1.5px 0 0 rgba(255,255,255,.35)}
-  .drawer-head{border-bottom:1px solid rgba(255,255,255,.12);
-    background:linear-gradient(180deg,rgba(255,255,255,.10),transparent)}
-  .drawer-tab{border-radius:18px 0 0 18px;border:1px solid rgba(255,255,255,.45);border-right:0;color:#08251a;
-    background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(190,255,220,.42) 55%,rgba(255,255,255,.34));
-    backdrop-filter:blur(22px) saturate(200%);-webkit-backdrop-filter:blur(22px) saturate(200%);
-    box-shadow:-6px 12px 34px rgba(0,0,0,.42),inset 0 1.5px 0 rgba(255,255,255,.9),
-      inset 0 -1px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(255,255,255,.25)}
-  .drawer-close{border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));
-    border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(14px);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
-
-  /* 不支持 backdrop-filter 时的退路 */
-  @supports not (backdrop-filter: blur(1px)){
-    .card,.stat,.step,.q,.dl-item,.ver,.dl-main,.btn-alt,.drawer{background:rgba(20,34,28,.92)}
-  }
-
-  @media (max-width:900px){
-    h1{font-size:34px}
-    .grid,.stats,.steps{grid-template-columns:repeat(2,1fr)}
-    .dl{grid-template-columns:1fr}
-    .nav-links{display:none}
-  }
-  @media (max-width:560px){
-    .grid,.stats,.steps{grid-template-columns:1fr}
-    .hero{padding:44px 0 30px}
-    h1{font-size:28px}
+  /* 英雄区窗口的亮面底；拼贴不越出右边界 */
+  .hero__art { --ly-cut: 0; background:
+    radial-gradient(70% 60% at 18% 12%, color-mix(in oklab, var(--p-surface) 80%, white 6%), transparent 70%),
+    var(--p-surface); }
+  .hero__art .ui-win { width: 100%; }
+  .mcl-note { position: absolute; left: var(--s-6); bottom: var(--s-6); width: 300px; z-index: 2; }
+  @media (max-width: 1023px) { .mcl-note { left: var(--s-4); bottom: var(--s-4); width: 270px; } }
+  .mcl-note .d-line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
+  .mcl-note .d-line:first-of-type { border-top: 0; }
+  .mcl-note .d-line i { width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--u-tint); color: var(--accent); font-style: normal; font-size: 12px; font-weight: 700; }
+  .mcl-note .d-line b { font-weight: 500; color: var(--ink); }
+  .mcl-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .mcl-chip.is-on { color: var(--accent); background: var(--u-tint); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent); }
+  /* 功能卡与下载卡里的小面板：深色一级，覆盖 kit 的浅色地面默认 */
+  .panel.feat-panel, .mini-panel { background-color: #1c2623 !important; background-image: none !important; }
+  .feat-panel { --p-h: 80px; padding: var(--s-4); display: grid; align-content: center; gap: 2px; border-radius: var(--r-md); }
+  .feat-panel--tall { --p-h: 160px; }
+  .feat-panel::before, .feat-panel::after { display: none; }
+  .feat-panel .mini-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .feat-panel .mini-row:first-of-type { border-top: 0; }
+  .feat-panel .mini-row b { font-weight: 500; color: var(--ink); }
+  .feat-panel .mini-row span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 8px; align-content: center; min-height: 80px; }
+  .mini-panel { border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); padding: var(--s-5); display: grid; gap: var(--s-3); align-content: start; min-height: 160px; }
+  .mini-panel .mini-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .mini-panel .mini-row:first-of-type { border-top: 0; }
+  .mini-panel .mini-row b { font-weight: 500; color: var(--ink); }
+  .mini-panel .mini-row span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mini-panel .mini-title { font-size: 13px; color: var(--muted); }
+  .panel-side-title { margin: 0 0 var(--s-4); font: 560 18px/26px var(--font-text); letter-spacing: -0.012em; color: var(--ink); }
+  .rows--compact > li { padding-block: var(--s-3); }
+  .code-tag { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.04em; color: var(--accent); }
+  @media (max-width: 639px) {
+    .nav__toggle { margin-left: auto; }
   }
 </style>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
+<link rel="modulepreload" href="assets/moments/cursor-spotlight/moment.js">
 </head>
 <body>
+<!-- type: software
+     deal: hero collage, nav nav-cards, close close-word, footer footer-columns, rhythm surface-pairs, buttons pill, mark dots
+     moments: cursor-spotlight (hero), pinned-chapters (联机步骤) -->
 
-<div class="lq-bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="blob b4"></span></div>
-<div class="lq-noise" aria-hidden="true"></div>
-<div class="lq-spec" id="lqSpec" aria-hidden="true"></div>
-
-<header>
-  <div class="wrap nav">
-    <div class="logo">
-      <div class="logo-mark"><span></span><span></span><span></span><span></span></div>
-      MCL
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">跳到正文</a>
+    <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>MCL</a>
+    <nav class="nav__links" aria-label="主要导航">
+      <div class="nav__item"><a class="nav__link" href="#features">功能</a></div>
+      <div class="nav__item"><a class="nav__link" href="#download">下载</a></div>
+      <div class="nav__item"><a class="nav__link" href="#lan">联机</a></div>
+      <div class="nav__item"><a class="nav__link" href="#releases">历史版本</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq">常见问题</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="#download">下载 Windows 版 exe</a>
     </div>
-    <div class="nav-links">
-      <a href="#features">功能</a>
-      <a href="#download">下载</a>
-      <a href="#lan">联机</a>
-      <a href="#start">使用</a>
-      <a href="#faq">常见问题</a>
-    </div>
-    <a class="ghost" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">GitHub</a>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="菜单">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
   </div>
 </header>
 
-<main class="wrap">
+<main id="top">
 
-  <div class="hero">
-    <span class="badge"><span class="dot"></span> Beta 1.0.02.00 Beta_version7 · 构建 277</span>
-    <h1>MCL，<em>轻</em>到能塞进任何一台电脑的<br>Minecraft 启动器</h1>
-    <p class="lead">单文件 exe，不用装 Python、不用装 Java 环境检测工具。双击就能下版本、装 Forge / Fabric、找模组和光影，界面密度按 PCL2 的手感来做。</p>
-    <div class="actions">
-      <a class="btn btn-main" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">
-        ⬇ 下载 Windows 版 exe <span style="font-weight:400;opacity:.75">25.4 MB</span>
-      </a>
-      <a class="btn btn-alt" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
-    </div>
-    <div class="meta-line">Windows 64 位 · 免安装 · 完全免费 · 开源仓库 <code>MCL-001/MCL</code></div>
-
-    <div class="stats">
-      <div class="stat"><b>25.4 MB</b><span>单文件，内置联机内核与 UnRAR</span></div>
-      <div class="stat"><b>2 源</b><span>Modrinth + CurseForge</span></div>
-      <div class="stat"><b>5+</b><span>Forge / Fabric / Quilt / NeoForge / OptiFine</span></div>
-      <div class="stat"><b>0 元</b><span>免费发布，无广告无捆绑</span></div>
-    </div>
-  </div>
-
-  <section id="features">
-    <div class="sec-head">
-      <h2>它能做什么</h2>
-      <p>把「装游戏、装加载器、装模组、进服务器」这几件事压进一个窗口里。</p>
-    </div>
-    <div class="grid">
-      <div class="card">
-        <div class="ico">📦</div>
-        <h3>版本一键补全</h3>
-        <p>正式版 / 预览版 / 远古版 / 愚人节版，自动补齐 library、assets 与日志配置，下完直接能启动。</p>
-      </div>
-      <div class="card">
-        <div class="ico">🧩</div>
-        <h3>加载器自动匹配</h3>
-        <p>Forge、Fabric、Quilt、NeoForge、OptiFine 按所选游戏版本列出可用构建，不用自己去翻版本号。</p>
-      </div>
-      <div class="card">
-        <div class="ico">🔎</div>
-        <h3>模组 / 整合包 / 光影</h3>
-        <p>CurseForge 与 Modrinth 双源搜索，中文同义词也能命中（"光影"→shader、"X光"→xray）。</p>
-      </div>
-      <div class="card">
-        <div class="ico">📂</div>
-        <h3>整合包即装即玩</h3>
-        <p>整合包装好后直接进启动页版本列表，Mod 管理、存档都指向包内目录，不会串到别的版本里。</p>
-      </div>
-      <div class="card">
-        <div class="ico">☕</div>
-        <h3>Java / 内存自动分配</h3>
-        <p>按版本需要挑本机 JDK，按物理内存推荐堆大小，缺什么就提示下什么。</p>
-      </div>
-      <div class="card">
-        <div class="ico">🔐</div>
-        <h3>登录与隔离</h3>
-        <p>离线、微软正版、LittleSkin 三种登录；版本隔离让每个整合包各用各的 mods 与存档。</p>
-      </div>
-    </div>
-  </section>
-
-  <section id="download">
-    <div class="sec-head">
-      <h2>下载</h2>
-      <p>选一个就行：普通玩家下 exe，想改代码的下源码。</p>
-    </div>
-    <div class="dl">
-      <div class="dl-main">
-        <h3>MCL Windows 版 · 构建 277（Beta）</h3>
-        <p class="sub">Windows 64 位，直接下 MCL.exe（不再压 zip），双击运行即可；启动器数据放在 exe 同目录。</p>
-        <div class="dl-list">
-          <div class="dl-item">
-            <div><div class="t">主下载（GitHub Release）</div><div class="d">Beta 预发布版 · 单个 MCL.exe，内置 UnRAR，没装 WinRAR 也能解 .rar 整合包</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>
+  <!-- 英雄：启动器窗口拼贴 + 指针聚光 -->
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero-text grid hero__grid">
+        <div class="hero__text span-5">
+          <p class="hero-notice">Beta 1.0.02.00 · 构建 277</p>
+          <h1 id="hero-h">单文件的 Minecraft 启动器</h1>
+          <p class="t-lead">不用装 Python，也不用额外装环境检测工具。双击就能下版本、装 Forge 与 Fabric、找模组和光影，界面密度照着 PCL2 的手感做。</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="#download">下载 Windows 版 exe<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+            <a class="btn btn--secondary" href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">查看源码</a>
           </div>
-          <div class="dl-item">
-            <div><div class="t">没有 Release 页也能下</div><div class="d">直达同一份 exe，国内网络稍慢时可重试</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">打开页面</a>
-          </div>
-          <div class="dl-item">
-            <div><div class="t">要稳定正式版</div><div class="d">正式版 1.0.01.00，走 latest 通道</div></div>
-            <a href="https://github.com/MCL-001/MCL/releases/latest">最新正式版</a>
-          </div>
-          <div class="dl-item">
-            <div><div class="t">源码包（main 分支 zip）</div><div class="d">Python 3.9+，pip install Pillow 后 python mcl_entry.py</div></div>
-            <a href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">下载</a>
-          </div>
+          <p class="hero__proof">Modrinth 与 CurseForge 双源搜索。</p>
+          <dl class="hero-facts">
+            <div><dt>安装包</dt><dd>25.4 MB 单文件</dd></div>
+            <div><dt>模组源</dt><dd>Modrinth / CurseForge</dd></div>
+            <div><dt>加载器</dt><dd>5 种以上可选</dd></div>
+          </dl>
         </div>
-        <div class="sha">
-          SHA256 校验值（PowerShell：<code>Get-FileHash MCL.exe -Algorithm SHA256</code>）
-          <div class="sha-box">
-            <input id="sha" readonly value="见 Release 页（本次 Beta 由 GitHub Actions 现场构建）">
-            <button id="copy">复制</button>
+        <div class="hero__art span-6 start-7" data-moment="cursor-spotlight" role="img" aria-label="MCL 启动器窗口：左侧功能导航，右侧版本与加载器列表">
+          <div class="ly-piece ly-piece--main ui ui-panel ui-win" aria-hidden="true">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb"><b>MCL · 下载游戏</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">搜索版本</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>原版游戏</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>模组</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>整合包</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M8 2.5l1.7 3.7 4 .5-3 2.8.8 4-3.5-2-3.5 2 .8-4-3-2.8 4-.5z"/></svg>光影</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M5.5 8.5h5M8 5.5v5"/></svg>联机大厅</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>版本</span><span>加载器</span><span>状态</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row is-sel"><span class="ui-avatar" data-tone="1">1.21</span><span class="ui-win__who">1.21.1</span><span class="ui-win__sub">NeoForge 21.1.268</span><span class="ui-win__st is-done" data-st>已下载</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="3">1.20</span><span class="ui-win__who">1.20.4</span><span class="ui-win__sub">Fabric 0.16.5</span><span class="ui-win__st is-done" data-st>已下载</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="4">1.12</span><span class="ui-win__who">1.12.2</span><span class="ui-win__sub">Forge 14.23.5.2847</span><span class="ui-win__st" data-st>可启动</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="2">1.7</span><span class="ui-win__who">1.7.10</span><span class="ui-win__sub">Forge 10.13.4.1614</span><span class="ui-win__st" data-st>可启动</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          <div class="ly-piece mcl-note card" aria-hidden="true">
+            <div class="d-line"><i>✓</i><span><b>1.21.1</b> 库与资源已补齐</span></div>
+            <div class="d-line"><i>✓</i><span><b>NeoForge</b> 安装完成</span></div>
+            <div class="d-line"><i>!</i><span>选好账号，点启动即可进入游戏</span></div>
           </div>
         </div>
       </div>
-      <div class="card" style="display:flex;flex-direction:column;gap:10px">
-        <h3 style="margin:0">运行环境</h3>
-        <p>· Windows 10 / 11，64 位<br>
-           · 需要自备 Java（8 / 17 / 21 等，启动器会自动挑）<br>
-           · 首次启动需要联网下载版本清单<br>
-           · 不附带任何 Minecraft 资源，全部按需下载</p>
-        <h3 style="margin:6px 0 0">小提示</h3>
-        <p>· 下载后若被 SmartScreen 拦一下，选「更多信息 → 仍要运行」<br>
-           · exe 放在哪个文件夹，游戏和配置就落在哪，建议单独建个目录<br>
-           · 更新新版本时直接覆盖 exe，配置和存档不会丢</p>
+    </div>
+  </section>
+
+  <!-- 功能 -->
+  <section class="section" id="features" aria-labelledby="features-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="features-h">从下载版本到进游戏，一个窗口做完。</h2>
+        <p>装游戏、装加载器、找模组、开服务器，这几件事都在启动器里完成。</p>
+      </div>
+      <div class="grid">
+        <article class="card card--row span-4">
+          <h3>补齐版本文件</h3>
+          <p>正式版、预览版、远古版、愚人节版，自动补齐 library、assets 与启动配置。</p>
+          <div class="panel feat-panel" role="img" aria-label="三个游戏版本的文件状态均为已就绪">
+            <div class="mini-row"><b>1.21.1</b><span>已就绪</span></div>
+            <div class="mini-row"><b>1.20.4</b><span>已就绪</span></div>
+            <div class="mini-row"><b>1.7.10</b><span>已就绪</span></div>
+          </div>
+        </article>
+        <article class="card card--row span-4">
+          <h3>匹配模组加载器</h3>
+          <p>按所选游戏版本列出可用构建，不用自己翻版本号。</p>
+          <div class="panel feat-panel" role="img" aria-label="可选加载器：NeoForge、Fabric、Forge、Quilt、OptiFine">
+            <div class="chip-row">
+              <span class="mcl-chip is-on">NeoForge</span><span class="mcl-chip">Fabric</span><span class="mcl-chip">Forge</span><span class="mcl-chip">Quilt</span><span class="mcl-chip">OptiFine</span>
+            </div>
+          </div>
+        </article>
+        <article class="card card--row span-4">
+          <h3>搜索模组与光影</h3>
+          <p>双源搜索，中文同义词也能命中：“光影”找到 shader，“X光”找到 xray。</p>
+          <div class="panel feat-panel" role="img" aria-label="搜索关键词光影，返回 shader 模组包">
+            <div class="mini-row"><b>光影</b><span>搜索词</span></div>
+            <div class="mini-row"><b>Shader 模组包</b><span>Modrinth</span></div>
+            <div class="mini-row"><b>光影优化包</b><span>CurseForge</span></div>
+          </div>
+        </article>
+        <article class="card card--row span-4">
+          <h3>安装整合包</h3>
+          <p>包装好后进版本列表，Mod 管理与存档指向包内目录，不串到别的版本。</p>
+          <div class="panel feat-panel" role="img" aria-label="整合包已安装，存档与 mods 相互隔离">
+            <div class="mini-row"><b>整合包</b><span>已安装</span></div>
+            <div class="mini-row"><b>存档目录</b><span>包内隔离</span></div>
+            <div class="mini-row"><b>Mod 目录</b><span>包内隔离</span></div>
+          </div>
+        </article>
+        <article class="card card--row span-4">
+          <h3>分配 Java 与内存</h3>
+          <p>按版本需要挑选本机 JDK，按物理内存推荐堆大小，缺什么提示什么。</p>
+          <div class="panel feat-panel" role="img" aria-label="已识别 Java 21，推荐堆内存 4 GB">
+            <div class="mini-row"><b>Java 21</b><span>已识别</span></div>
+            <div class="mini-row"><b>堆内存</b><span>推荐 4 GB</span></div>
+            <div class="mini-row"><b>Java 8</b><span>1.7.10 可用</span></div>
+          </div>
+        </article>
+        <article class="card card--row span-4">
+          <h3>登录与版本隔离</h3>
+          <p>离线、微软正版、LittleSkin 三种登录；每个整合包各用各的 mods 与存档。</p>
+          <div class="panel feat-panel" role="img" aria-label="离线账号已登录，版本隔离开启">
+            <div class="mini-row"><b>离线账号</b><span>已登录</span></div>
+            <div class="mini-row"><b>版本隔离</b><span>开启</span></div>
+            <div class="mini-row"><b>正版登录</b><span>可选</span></div>
+          </div>
+        </article>
       </div>
     </div>
   </section>
 
-  <section id="lan">
-    <div class="sec-head">
-      <h2>和朋友联机</h2>
-      <p>陶瓦联机已经打进启动器里了：点顶栏「联机」直接开房，不用另外下东西，也不用开浏览器。</p>
+  <!-- 联机：三步骤（pinned chapters） -->
+  <section class="section" id="lan" data-moment="pinned-chapters" aria-labelledby="lan-h">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <h2 id="lan-h">内置联机，不用另外下载东西。</h2>
+        <p>联机内核随启动器打包，基于 EasyTier 的 P2P 直连，不用公网 IP，也不用端口映射。</p>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step">
+            <h3>房主开局域网</h3>
+            <p>进存档按 Esc，选「对局域网开放」，端口由启动器自动扫到。</p>
+            <figure class="mo-pc__visual mini-panel">
+              <span class="mini-title">当前存档</span>
+              <div class="mini-row"><b>单人生存</b><span>端口 25565</span></div>
+              <div class="mini-row"><b>对局域网开放</b><span>已开启</span></div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>房主创建房间</h3>
+            <p>顶栏进「联机」→「创建房间」，把生成的邀请码发给朋友。</p>
+            <figure class="mo-pc__visual mini-panel">
+              <span class="mini-title">邀请码</span>
+              <div class="mini-row"><span class="code-tag">AB12CD</span><span>复制邀请码</span></div>
+              <div class="mini-row"><b>房间</b><span>2 / 8 人</span></div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>房客加入房间</h3>
+            <p>填邀请码点「加入」，连上后多人游戏列表里直接出现房间。</p>
+            <figure class="mo-pc__visual mini-panel">
+              <span class="mini-title">多人游戏</span>
+              <div class="mini-row"><b>朋友的世界</b><span>在线 2 / 8</span></div>
+              <div class="mini-row"><b>连接方式</b><span>P2P 直连</span></div>
+            </figure>
+          </li>
+        </ol>
+      </div>
+      <div class="mo-pc__visuals frame"></div>
     </div>
-    <div class="dl">
-      <div class="dl-main">
-        <h3>内置陶瓦联机 · Terracotta v0.4.2</h3>
-        <p class="sub">基于 EasyTier 的 P2P 直连，不用公网 IP、不用端口映射。启动器里自带联机大厅：建房、拿邀请码、加入、看房间里都有谁，全在同一个界面。</p>
-        <div class="steps" style="margin-top:16px">
-          <div class="step"><h4>房主开局域网</h4><p>进存档 → Esc →「对局域网开放」，端口启动器自己会扫到。</p></div>
-          <div class="step"><h4>房主建房</h4><p>顶栏点「联机」→「创建房间」，把邀请码发给朋友。</p></div>
-          <div class="step"><h4>房客加入</h4><p>填邀请码点「加入」，连上后「多人游戏」列表里直接出现房间。</p></div>
+  </section>
+
+  <!-- 下载 -->
+  <section class="section ground-surface" id="download" aria-labelledby="download-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="download-h">下载与安装。</h2>
+        <p>普通玩家下 exe，想改代码的取源码包。</p>
+      </div>
+      <div class="grid grid--top">
+        <div class="card card--open span-6">
+          <h3>MCL Windows 版 · 构建 277（Beta）</h3>
+          <p>Windows 64 位，单个 MCL.exe，双击运行；启动器数据放在 exe 同目录。SHA256 校验值见 Release 页。</p>
+          <div class="panel feat-panel" role="img" aria-label="安装包 MCL.exe，25.4 MB，构建 277，Windows 64 位">
+            <div class="mini-row"><b>MCL.exe</b><span>25.4 MB</span></div>
+            <div class="mini-row"><b>构建 277</b><span>Windows 64 位</span></div>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe · 25.4 MB<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+            <a class="btn btn--secondary" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">打开 Release 页</a>
+          </div>
+          <ul class="rows" style="margin-top:var(--s-6)">
+            <li><span class="rows__name">要稳定正式版</span><span class="rows__value"><a class="link" href="https://github.com/MCL-001/MCL/releases/latest">最新正式版 1.0.01.00</a></span></li>
+            <li><span class="rows__name">要改代码</span><span class="rows__value"><a class="link" href="https://github.com/MCL-001/MCL/archive/refs/heads/main.zip">下载 main 分支源码</a></span></li>
+          </ul>
+        </div>
+        <div class="card card--open span-6 start-7">
+          <h3>运行环境</h3>
+          <ul class="rows" role="img" aria-label="运行环境要求：Windows 10 或 11 64 位，自备 Java，首次启动联网下载资源">
+            <li><span class="rows__name">系统</span><span class="rows__value">Windows 10 / 11，64 位</span></li>
+            <li><span class="rows__name">Java</span><span class="rows__value">自备，自动挑 8 / 17 / 21</span></li>
+            <li><span class="rows__name">首次启动</span><span class="rows__value">联网下载版本清单与资源</span></li>
+            <li><span class="rows__name">游戏资源</span><span class="rows__value">不附带，全部按需下载</span></li>
+          </ul>
         </div>
       </div>
-      <div class="card" style="display:flex;flex-direction:column;gap:10px">
-        <h3 style="margin:0">说明</h3>
-        <p>· 联机内核随启动器打包，不用单独安装，删启动器就一起没了<br>
-           · 连接质量看双方网络，P2P 打不通时会走中转<br>
-           · 朋友用 HMCL / PCL / FCL，输入同一个邀请码也能进来<br>
-           · 内核是官方原版二进制，AGPL-3.0，作者 Burning_TNT</p>
+    </div>
+  </section>
+
+  <!-- 历史版本 -->
+  <section class="section" id="releases" aria-labelledby="releases-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="releases-h">历史版本记录。</h2>
+        <p>预发布版不占 latest 通道；正式版走最新发布入口。</p>
+      </div>
+      <div class="grid grid--top">
+        <ul class="rows rows--compact span-6" id="verReleases" role="img" aria-label="历史版本清单：Beta_version7、1.0.01.00 正式版、1.0.00.00 正式版">
+          <li>
+            <span class="rows__name">Beta 1.0.02.00 Beta_version7</span>
+            <span class="rows__value">构建 277 · 2026-12-27 · 预发布</span>
+            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">更新说明</a></p>
+          </li>
+          <li>
+            <span class="rows__name">1.0.01.00 正式版</span>
+            <span class="rows__value">构建 265 · 长期稳定版</span>
+            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">更新说明</a></p>
+          </li>
+          <li>
+            <span class="rows__name">1.0.00.00 正式版</span>
+            <span class="rows__value">首个正式版</span>
+            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.00.00">更新说明</a></p>
+          </li>
+          <li>
+            <span class="rows__name">全部历史版本</span>
+            <span class="rows__value">含各构建的安装包与说明</span>
+            <p><a class="link" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a></p>
+          </li>
+        </ul>
+        <div class="span-6 start-7">
+          <h3 class="panel-side-title">当前通道</h3>
+          <div class="panel feat-panel feat-panel--tall" role="img" aria-label="预发布通道为 Beta_version7，latest 通道为正式版 1.0.01.00">
+            <div class="mini-row"><b>Beta_version7</b><span>预发布</span></div>
+            <div class="mini-row"><b>1.0.01.00</b><span>latest 正式版</span></div>
+            <div class="mini-row"><b>1.0.00.00</b><span>首个正式版</span></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section id="start">
-    <div class="sec-head">
-      <h2>四步进游戏</h2>
-      <p>第一次用也基本不用看文档。</p>
-    </div>
-    <div class="steps">
-      <div class="step"><h4>下载 exe</h4><p>放到你打算存放游戏数据的目录里，双击打开。</p></div>
-      <div class="step"><h4>选版本</h4><p>在「原版游戏」里挑正式版或预览版，点下载等它补全文件。</p></div>
-      <div class="step"><h4>装模组（可选）</h4><p>要 Forge / Fabric 就在加载器页装，整合包直接在整合包页搜。</p></div>
-      <div class="step"><h4>启动</h4><p>回启动页选好版本和账号，点启动即可。</p></div>
-    </div>
-  </section>
-
-  <section id="faq">
-    <div class="sec-head">
-      <h2>常见问题</h2>
-      <p>点开看答案。</p>
-    </div>
-    <div class="faq">
-      <div class="q">
-        <button>需要先装 Java 吗？<span class="sign">+</span></button>
-        <div class="a">需要，但不用你操心版本。启动器会扫描本机 JDK，按所选游戏版本挑合适的那个；一个都没装时会提示你去下哪个版本。</div>
+  <!-- 常见问题 -->
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="faq-h">常见问题。</h2>
       </div>
-      <div class="q">
-        <button>和 PCL2 有什么区别？<span class="sign">+</span></button>
-        <div class="a">MCL 是单文件 Python 打包的小工具，体积更小、启动更快，界面信息密度照着 PCL2 做，功能覆盖下载、加载器、内容搜索、整合包和启动；没有 PCL2 那么全的进阶功能（比如自定义安装脚本、自己装外部插件）；联机是内置的，不用另装。</div>
-      </div>
-      <div class="q">
-        <button>会收集我的数据吗？<span class="sign">+</span></button>
-        <div class="a">不会。启动器只访问 Mojang 版本清单、Modrinth、CurseForge 这些公开接口，配置和日志都存在本地 exe 同目录。</div>
-      </div>
-      <div class="q">
-        <button>32 位系统 / Mac 能用吗？<span class="sign">+</span></button>
-        <div class="a">目前只发 Windows 64 位。源码是 Python + tkinter 写的，理论上能在其他平台跑，但没做过适配和测试。</div>
-      </div>
-      <div class="q">
-        <button>遇到的问题去哪儿说？<span class="sign">+</span></button>
-        <div class="a">到 GitHub 仓库的 Issues 提，附上启动器目录里 logs 下的日志文件最有用。</div>
-      </div>
-    </div>
-  </section>
-
-  <section id="credits">
-    <div class="sec-head">
-      <h2>制作者</h2>
-      <p>这个启动器和这个下载页，是这两个名字做的。</p>
-    </div>
-    <div class="credits">
-      <div class="credit credit-main">
-        <span class="role">主制作者</span>
-        <span class="name">MCL</span>
-        <span class="role">启动器本体 · 下载站搭建</span>
-      </div>
-      <div class="credit">
-        <span class="role">副制作者</span>
-        <span class="name">豆包</span>
-        <span class="role">界面调整 · 文档与发布协助</span>
+      <div class="grid grid--top">
+        <div class="faq span-6">
+          <div class="faq__item">
+            <h3>需要先装 Java 吗？</h3>
+            <p>需要，但版本不用你操心。启动器扫描本机 JDK，按所选游戏版本挑合适的那个；一个都没装时，会提示你去下哪个版本。</p>
+          </div>
+          <div class="faq__item">
+            <h3>和 PCL2 有什么区别？</h3>
+            <p>MCL 是单文件打包的小工具，体积更小、启动更快，功能覆盖下载、加载器、内容搜索、整合包与启动；没有 PCL2 那么全的进阶脚本能力。联机是内置的，不用另装。</p>
+          </div>
+          <div class="faq__item">
+            <h3>会收集我的数据吗？</h3>
+            <p>不会。启动器只访问 Mojang 版本清单、Modrinth、CurseForge 这些公开接口，配置和日志都存在本地 exe 同目录。</p>
+          </div>
+          <div class="faq__item">
+            <h3>32 位系统或 Mac 能用吗？</h3>
+            <p>目前只发 Windows 64 位。源码是 Python 加 tkinter 写的，理论上能在其他平台跑，但还没有做适配和测试。</p>
+          </div>
+          <div class="faq__item">
+            <h3>遇到问题去哪里反馈？</h3>
+            <p>到 GitHub 仓库的 Issues 提交，附上启动器目录 logs 下的日志文件最有用。</p>
+          </div>
+        </div>
+        <div class="span-6 start-7">
+          <h3 class="panel-side-title">反馈与渠道</h3>
+          <div class="mini-panel" role="img" aria-label="反馈渠道：GitHub Issues 提交问题，源码仓库 MCL-001/MCL，Windows 64 位环境">
+            <div class="mini-row"><b>问题反馈</b><span>GitHub Issues</span></div>
+            <div class="mini-row"><b>源码仓库</b><span>MCL-001/MCL</span></div>
+            <div class="mini-row"><b>运行环境</b><span>Windows 64 位</span></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
 </main>
 
-<footer>
-  <div class="wrap foot">
-    <div>MCL · MineCraftLauncher · 免费发布 · 与 Mojang / Microsoft 无关联</div>
-    <div>制作者：MCL（主）· 豆包（副）　·　<a href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">源码</a> · <a href="https://github.com/MCL-001/MCL/issues" target="_blank" rel="noopener">反馈</a></div>
-    <div style="margin-top:8px;max-width:900px;line-height:1.7">
-      用户在游戏内、服务器内的行为及其产生的法律后果，由用户自行承担；本启动器仅提供本地游戏启动与管理功能，不参与、不控制用户的游戏行为。
-      若用户利用本启动器从事违法违规活动，开发者有权停止提供服务，并保留依法追究相关责任的权利。
+<footer class="footer closing footer-columns" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div>
+          <h2 id="close-h">下载 MCL，开始装游戏。</h2>
+          <p class="t-lead">免安装单文件，选好版本和账号，点启动即可。</p>
+        </div>
+        <a class="btn btn--primary" href="#download">下载 Windows 版 exe<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">MCL</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>MCL</a>
+          <p class="footer__lede">单文件的 Minecraft 启动器。</p>
+        </div>
+        <div class="span-3 footer__col"><h3>产品</h3><ul><li><a href="#features">功能</a></li><li><a href="#download">下载</a></li><li><a href="#lan">联机</a></li><li><a href="#releases">历史版本</a></li></ul></div>
+        <div class="span-3 footer__col"><h3>项目</h3><ul><li><a href="https://github.com/MCL-001/MCL" target="_blank" rel="noopener">源码</a></li><li><a href="https://github.com/MCL-001/MCL/issues" target="_blank" rel="noopener">反馈 Issues</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>说明</h3><ul><li><a href="#faq">常见问题</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>© 2026 MCL · 与 Mojang / Microsoft 无关联 · 制作者 MCL（主）· 豆包（副）</span>
+      </div>
     </div>
   </div>
 </footer>
 
-<!-- 右侧版本抽屉 -->
-<button class="drawer-tab" id="drawerTab" aria-label="打开版本抽屉">版本</button>
-<aside class="drawer" id="drawer" aria-hidden="true">
-  <div class="drawer-head">
-    <h3>版本</h3>
-    <span>选择要下载的构建</span>
-    <button class="drawer-close" id="drawerClose" aria-label="关闭">✕</button>
-  </div>
-  <div class="ver-list" id="verList">
-    <div id="verReleases">
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta 1.0.02.00 Beta_version7</span>
-          <span class="tag">最新 Beta</span>
-        </div>
-        <div class="ver-meta"><span>构建 277 · 25.4 MB · 2026-12-27 · 预发布</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta 1.0.02.00 Beta_version4</span>
-          <span class="tag old">上一版</span>
-        </div>
-        <div class="ver-meta"><span>构建 274 · 25.4 MB · 2026-12-27 · 预发布</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version4/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version4">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta 1.0.02.00 Beta_version3</span>
-          <span class="tag old">上一版</span>
-        </div>
-        <div class="ver-meta"><span>构建 273 · 25.4 MB · 2026-12-26 · 预发布</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version3/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version3">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta 1.0.02.00 Beta_version2</span>
-          <span class="tag old">上一版</span>
-        </div>
-        <div class="ver-meta"><span>构建 272 · 25.4 MB · 2026-12-26 · 预发布</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version2/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version2">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">1.0.01.00 正式版</span>
-          <span class="tag old">正式版</span>
-        </div>
-        <div class="ver-meta"><span>构建 265 · 长期稳定版</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">1.0.00.00 正式版</span>
-          <span class="tag old">正式版</span>
-        </div>
-        <div class="ver-meta"><span>首个正式版</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.00.00">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta 1.0.02.00 Beta_version1</span>
-          <span class="tag old">历史预览</span>
-        </div>
-        <div class="ver-meta"><span>构建 204 · 早期测试版本</span></div>
-        <div class="ver-actions">
-          <a href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL.exe">下载 exe</a>
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version1">更新说明</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">Beta_version2（早期）</span>
-          <span class="tag old">历史预览</span>
-        </div>
-        <div class="ver-meta"><span>构建 233 · 2026-12-13</span></div>
-        <div class="ver-actions">
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
-        </div>
-      </div>
-      <div class="ver">
-        <div class="ver-top">
-          <span class="ver-name">全部历史版本</span>
-          <span class="tag old">Releases</span>
-        </div>
-        <div class="ver-meta"><span>含各构建的安装包与说明</span></div>
-        <div class="ver-actions">
-          <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
-        </div>
-      </div>
-    <div class="ver">
-      <div class="ver-top">
-        <span class="ver-name">Beta_version2</span>
-        <span class="tag old">历史预览</span>
-      </div>
-      <div class="ver-meta"><span>构建 233</span><span>2026-12-13</span></div>
-      <div class="ver-actions">
-        <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
-      </div>
-    </div>
-    <div class="ver">
-      <div class="ver-top">
-        <span class="ver-name">全部历史版本</span>
-        <span class="tag old">Releases</span>
-      </div>
-      <div class="ver-meta"><span>含各构建的安装包与说明</span></div>
-      <div class="ver-actions">
-        <a class="plain" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a>
-      </div>
-    </div>
-  </div>
-  <div class="drawer-foot">列表优先读取仓库 Releases（含 1.0.01.00 / 1.0.00.00 等正式版），读不到时显示内置清单。</div>
-</aside>
-
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/moments/moments.js"></script>
 <script>
-  /* 抽屉开合 */
-  var drawer = document.getElementById('drawer');
-  var tab = document.getElementById('drawerTab');
-  function setDrawer(open) {
-    drawer.classList.toggle('open', open);
-    drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
-    tab.style.opacity = open ? '0' : '1';
-    tab.style.pointerEvents = open ? 'none' : 'auto';
-  }
-  tab.addEventListener('click', function () { setDrawer(true); });
-  document.getElementById('drawerClose').addEventListener('click', function () { setDrawer(false); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setDrawer(false); });
-
-  /* 从 GitHub Releases 拉取版本列表（失败就保留静态内容） */
-  (function () {
-    fetch('https://api.github.com/repos/MCL-001/MCL/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } })
-      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
-      .then(function (list) {
-        if (!Array.isArray(list) || !list.length) return;
-        var host = document.getElementById('verReleases');
-        host.innerHTML = list.map(function (rel, i) {
-          var assets = rel.assets || [];
-          var pkg = assets.filter(function (a) { return /\.exe$/i.test(a.name); })[0]
-            || assets.filter(function (a) { return /windows.*\.zip$/i.test(a.name); })[0];
-          var size = pkg ? (pkg.size / 1048576).toFixed(1) + ' MB' : '';
-          var date = (rel.published_at || rel.created_at || '').slice(0, 10);
-          var tagCls = i === 0 ? 'tag' : 'tag old';
-          var tagTxt = i === 0 ? '最新' : '历史';
-          var dlLabel = pkg ? (/\.exe$/i.test(pkg.name) ? '下载 exe' : '下载 zip') : '';
-          var relName = rel.name || rel.tag_name;
-          /* 非测试版（tag/名字里没有 Beta）后面补一个「正式版」字样 */
-          var isBeta = /beta/i.test(rel.name || '') || /beta/i.test(rel.tag_name || '');
-          if (!isBeta && relName.indexOf('正式版') < 0) relName += ' 正式版';
-          return '<div class="ver">' +
-            '<div class="ver-top"><span class="ver-name">' + relName + '</span>' +
-            '<span class="' + tagCls + '">' + tagTxt + '</span></div>' +
-            '<div class="ver-meta"><span>' + (rel.tag_name || '') + '</span>' +
-            (size ? '<span>' + size + '</span>' : '') + (date ? '<span>' + date + '</span>' : '') + '</div>' +
-            '<div class="ver-actions">' +
-            (pkg ? '<a href="' + pkg.browser_download_url + '">' + dlLabel + '</a>' : '') +
-            '<a class="plain" href="' + rel.html_url + '">更新说明</a></div></div>';
-        }).join('');
-      })
-      .catch(function () { /* 保持静态列表 */ });
-  })();
-
-  document.querySelectorAll('.q > button').forEach(function (b) {
-    b.addEventListener('click', function () {
-      b.parentElement.classList.toggle('open');
-    });
-  });
-  /* 液态玻璃：跟随指针的高光 */
-  (function () {
-    var spec = document.getElementById('lqSpec');
-    if (!spec || !window.matchMedia || !window.matchMedia('(pointer:fine)').matches) return;
-    var x = window.innerWidth * .5, y = window.innerHeight * .35, raf = 0;
-    function paint() {
-      raf = 0;
-      spec.style.setProperty('--x', x + 'px');
-      spec.style.setProperty('--y', y + 'px');
-    }
-    document.addEventListener('pointermove', function (e) {
-      x = e.clientX; y = e.clientY;
-      if (!raf) raf = window.requestAnimationFrame(paint);
-    });
-    paint();
-  })();
-
-  var copyBtn = document.getElementById('copy');
-  if (copyBtn) {
-    copyBtn.addEventListener('click', function () {
-      var input = document.getElementById('sha');
-      input.select();
-      try {
-        navigator.clipboard.writeText(input.value);
-      } catch (e) {
-        document.execCommand('copy');
-      }
-      copyBtn.textContent = '已复制';
-      setTimeout(function () { copyBtn.textContent = '复制'; }, 1600);
-    });
-  }
+/* 版本列表：优先读取仓库 Releases，失败保留内置清单 */
+(function () {
+  var host = document.getElementById('verReleases');
+  if (!host) return;
+  fetch('https://api.github.com/repos/MCL-001/MCL/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } })
+    .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+    .then(function (list) {
+      if (!Array.isArray(list) || !list.length) return;
+      var list5 = list.slice(0, 5);
+      host.innerHTML = list5.map(function (rel) {
+        var assets = rel.assets || [];
+        var pkg = assets.filter(function (a) { return /\.exe$/i.test(a.name); })[0];
+        var size = pkg ? (pkg.size / 1048576).toFixed(1) + ' MB' : '';
+        var date = (rel.published_at || rel.created_at || '').slice(0, 10);
+        var relName = rel.name || rel.tag_name;
+        var isBeta = /beta/i.test(rel.name || '') || /beta/i.test(rel.tag_name || '');
+        if (!isBeta && relName.indexOf('正式版') < 0) relName += ' 正式版';
+        var dl = pkg ? '<a class="link" href="' + pkg.browser_download_url + '">下载 exe</a>' : '';
+        var desc = [rel.tag_name, size, date].filter(Boolean).join(' · ');
+        return '<li><span class="rows__name">' + relName + '</span><span class="rows__value">' + desc + '</span>' +
+          '<p>' + (dl ? dl + '　' : '') + '<a class="link" href="' + rel.html_url + '">更新说明</a></p></li>';
+      }).join('') + '<li><span class="rows__name">全部历史版本</span><span class="rows__value">在 GitHub 查看</span><p><a class="link" href="https://github.com/MCL-001/MCL/releases">所有 Release</a></p></li>';
+    })
+    .catch(function () { /* 保留静态清单 */ });
+})();
 </script>
 </body>
 </html>

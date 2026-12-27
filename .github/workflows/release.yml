@@ -16,15 +16,10 @@ jobs:
           - os: windows-latest
             pkg: exe
             asset: MCL.exe
-          - os: macos-latest
-            pkg: tgz
-            asset: MCL-macos.tar.gz
           - os: ubuntu-22.04
             pkg: tgz
             asset: MCL-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
-    # macOS 的 runner 经常排队到被取消；它不该拖住 Windows / Linux 的发布
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,7 +41,7 @@ jobs:
           # 图标已经打进 exe 内部，Release 里只挂一个 MCL.exe，点一下就是 exe
           Copy-Item dist\MCL.exe MCL.exe
           Get-Item MCL.exe | Select-Object Name, Length
-      - name: 打包 macOS / Linux 产物（tar.gz）
+      - name: 打包 Linux 产物（tar.gz）
         if: matrix.pkg == 'tgz'
         run: tar -czf ${{ matrix.asset }} -C dist MCL
       - name: 上传构建产物
@@ -56,8 +51,33 @@ jobs:
           path: ${{ matrix.asset }}
           retention-days: 7
 
+  macos:
+    # macOS runner 经常排队到被取消；独立成可选任务，不拖住 Windows / Linux 的发布
+    continue-on-error: true
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: 安装打包工具
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+      - name: PyInstaller 打包
+        run: pyinstaller MCL.spec --noconfirm --clean
+      - name: 打包 macOS 产物（tar.gz）
+        run: tar -czf MCL-macos.tar.gz -C dist MCL
+      - name: 上传 macOS 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCL-macos.tar.gz
+          path: MCL-macos.tar.gz
+          retention-days: 7
+
   release:
     needs: build
+    if: ${{ needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

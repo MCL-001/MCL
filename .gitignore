@@ -7,3 +7,4 @@ dist/
 logs/
 config.json
 .git-broken-*
+docs/.taste-skill/
