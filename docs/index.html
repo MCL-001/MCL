@@ -57,7 +57,9 @@
   /* 功能卡与下载卡里的小面板：深色一级，覆盖 kit 的浅色地面默认 */
   .panel.feat-panel, .mini-panel { background-color: #1c2623 !important; background-image: none !important; }
   .feat-panel { --p-h: 80px; padding: var(--s-4); display: grid; align-content: center; gap: 2px; border-radius: var(--r-md); }
-  .feat-panel--tall { --p-h: 160px; }
+  .feat-panel--tall { --p-h: 190px; }
+  /* 右侧「当前通道」面板：条与条之间留出和左侧版本列表相近的呼吸感 */
+  .feat-panel--tall .mini-row { padding-block: 13px; }
   .feat-panel::before, .feat-panel::after { display: none; }
   .feat-panel .mini-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
   .feat-panel .mini-row:first-of-type { border-top: 0; }
