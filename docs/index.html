@@ -76,18 +76,40 @@
   /* 历史版本每条留出呼吸感：内边距放宽，名称行与下面的链接行也分开一点 */
   .rows--compact > li { padding-block: 20px; row-gap: 10px; }
   .rows--compact > li > p { margin-top: 2px; }
-  /* 版本抽屉：所有版本竖着排在这一栏里，内高固定、超出就滚，页面不会越拉越长 */
-  .ver-drawer { max-height: 520px; overflow-y: auto; overscroll-behavior: contain;
-    padding-right: 12px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-  .ver-drawer::-webkit-scrollbar { width: 6px; }
-  .ver-drawer::-webkit-scrollbar-track { background: transparent; }
-  .ver-drawer::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
-  .ver-drawer::-webkit-scrollbar-thumb:hover { background: var(--muted); }
-  .ver-note { margin-top: var(--s-5); font-size: 14px; line-height: 1.7; color: var(--muted); max-width: 40ch; }
+  /* 版本抽屉：一个带边框的框，所有版本竖排在框里，超出就滚，上下边缘渐隐 */
+  .ver-drawer { border: 1px solid var(--line); border-radius: 16px;
+    background: rgba(255,255,255,.028); max-height: 456px; overflow: hidden; }
+  .ver-drawer__list { max-height: 454px; overflow-y: auto; overscroll-behavior: contain;
+    padding: 2px 18px 2px 22px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 58px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 58px), transparent 100%);
+    scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .ver-drawer__list::-webkit-scrollbar { width: 6px; }
+  .ver-drawer__list::-webkit-scrollbar-track { background: transparent; }
+  .ver-drawer__list::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
+  .ver-drawer__list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  /* 每条压成一行：版本号 | 大小日期 | 下载与说明 */
+  .ver-drawer__list > li { grid-template-columns: minmax(0,1fr) auto auto; align-items: baseline;
+    gap: var(--s-2) var(--s-5); padding-block: 15px; }
+  .ver-drawer__list > li > .rows__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ver-drawer__list > li > .rows__value { font-size: 13.5px; }
+  .ver-drawer__list > li:first-child { padding-top: 18px; }
+  .ver-drawer__list > li:last-child { border-bottom: 0; }
+  .ver-drawer__list > li > .rows__value { grid-column: 2; grid-row: 1; }
+  .ver-drawer__list > li > p { grid-column: 3; grid-row: 1; margin: 0; white-space: nowrap; }
+  .grid--top .feat-panel--tall { --p-h: 200px; }
+  .ver-note { margin-top: var(--s-5); font-size: 14px; line-height: 1.7; color: var(--muted); max-width: 38ch; }
   .code-tag { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.04em; color: var(--accent); }
   @media (max-width: 639px) {
     .nav__toggle { margin-left: auto; }
     .rows--compact > li { padding-block: 16px; row-gap: 8px; }
+    /* 手机上抽屉不再内滚：整份清单摊开，三列改两行，避免版本名被压成省略号 */
+    .ver-drawer { max-height: none; }
+    .ver-drawer__list { max-height: none; overflow: visible; padding: 0 16px;
+      -webkit-mask-image: none; mask-image: none; }
+    .ver-drawer__list > li { grid-template-columns: minmax(0,1fr) auto; padding-block: 14px; }
+    .ver-drawer__list > li > .rows__name { white-space: normal; overflow: visible; }
+    .ver-drawer__list > li > p { grid-column: 1 / -1; grid-row: 2; white-space: normal; }
   }
 </style>
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
@@ -342,45 +364,45 @@
         </div>
         <div class="span-6 start-7">
           <h3 class="panel-side-title">所有版本</h3>
-          <ul class="rows rows--compact ver-drawer" id="verReleases" role="img" aria-label="所有版本清单，可上下滚动查看每个版本的下载与更新说明">
+          <div class="ver-drawer"><ul class="rows rows--compact ver-drawer__list" id="verReleases" role="img" aria-label="所有版本清单，可上下滚动查看每个版本的下载与更新说明">
             <li>
               <span class="rows__name">1.0.02.00 Beta_version7</span>
-              <span class="rows__value">构建 277 · 2026-12-27 · 预发布</span>
+              <span class="rows__value">25.4 MB · 2026-12-27</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version6</span>
-              <span class="rows__value">构建 276 · 2026-12-27 · 预发布</span>
+              <span class="rows__value">2026-12-27</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version6/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version6">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version5</span>
-              <span class="rows__value">构建 275 · 2026-12-27 · 预发布</span>
+              <span class="rows__value">2026-12-27</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version5/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version5">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version4</span>
-              <span class="rows__value">构建 274 · 2026-12-27 · 预发布</span>
+              <span class="rows__value">2026-12-27</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version4/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version4">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version3</span>
-              <span class="rows__value">构建 273 · 2026-12-26 · 预发布</span>
+              <span class="rows__value">2026-12-26</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version3/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version3">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version2</span>
-              <span class="rows__value">构建 272 · 2026-12-26 · 预发布</span>
+              <span class="rows__value">2026-12-26</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version2/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version2">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.02.00 Beta_version1</span>
-              <span class="rows__value">构建 269 · 2026-12-25 · 预发布</span>
+              <span class="rows__value">2026-12-25</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version1">更新说明</a></p>
             </li>
             <li>
               <span class="rows__name">1.0.01.00 正式版</span>
-              <span class="rows__value">构建 265 · 长期稳定版</span>
+              <span class="rows__value">长期稳定版</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">更新说明</a></p>
             </li>
             <li>
@@ -393,7 +415,7 @@
               <span class="rows__value">在 GitHub 查看</span>
               <p><a class="link" href="https://github.com/MCL-001/MCL/releases">所有 Release</a></p>
             </li>
-          </ul>
+          </ul></div>
         </div>
       </div>
     </div>
