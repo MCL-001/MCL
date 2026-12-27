@@ -1,3 +1,25 @@
+构建 275 更新说明（1.0.02.00 Beta_version5）
+====================================
+
+1. 「以前加载器」五个加载器都有了自己的图标
+   · Babric / Ornithe / Rift / NilLoader 用各自官方账号的头像，
+     ModLoader 官方没有 logo，按 Minecraft 木箱风画了一个
+   · 之前这五行都回落成同一张红石贴图，现在一眼能分清
+
+2. 「打开安装页」按钮改成真正的「安装」，而且能选加载器自己的版本
+   · 每行右边多了一个版本下拉：Ornithe 从官方 meta 取（如 1.12.2 的
+     0.1.2 / 0.1.1 / 0.1.0），Rift 取 GitHub 上发布的版本，NilLoader 取官方发布版
+   · Ornithe：一键真安装——按 meta 的 launcherMeta 直接生成版本 json
+     （loader + calamus + 依赖库 + KnotClient），装完在版本列表里就能启动
+   · NilLoader：一键装 java agent（jar 落进 libraries，版本 json 里加
+     -javaagent，靠 MCL 的 mclJvm 字段，不破坏老版本原版参数）
+   · Babric / Rift / ModLoader 官方没有可自动化的安装接口（Babric 只有工具链、
+     Rift 的依赖 maven 已下线、ModLoader 要替换 minecraft.jar），点「安装」会
+     列出官方手动步骤，并给一个直达下载页的入口
+   · 顺带修掉一个隐患：老版本（1.12 及更早）的原版 json 用 minecraftArguments，
+     以前给子版本加 arguments 会把原版游戏参数和 natives 路径挤掉，
+     现在老加载器统一走 mclJvm 扩展字段
+
 构建 274 更新说明（1.0.02.00 Beta_version4）
 ====================================
 

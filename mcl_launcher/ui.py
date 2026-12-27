@@ -85,8 +85,8 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
-MCL_STAGE = "Beta_version4"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "274"
+MCL_STAGE = "Beta_version5"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "275"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
@@ -2942,12 +2942,16 @@ class MCLApp:
                 tk.Label(outer, text="⚠ 警告此加载器为测试版，请勿加载 Fabric 模组",
                          font=(FONT, 9), fg=WARN, bg=PANEL2, anchor="w").pack(
                     fill="x", padx=(44, 8), pady=(0, 4))
-        # ---- 以前加载器：只给老版本用，没有统一版本查询接口，标出可用性 + 官方安装页
-        tk.Label(oldbox, text="只给老版本用，官方没有统一的版本查询接口：下面标出你选的版本能不能用，"
-                              "点右边「打开安装页」下载后把 jar 放进 mods。",
+        # ---- 以前加载器：老版本专用；有版本清单的（Ornithe / Rift / Nil）给下拉选择
+        tk.Label(oldbox, text="只给老版本用。选好游戏版本后，下面会标出这个加载器能不能用，"
+                              "并从官方接口取它自己的版本列表：能一键装的（Ornithe、NilLoader）"
+                              "点右侧「安装」即可；只有手动装法的（Babric、Rift、ModLoader）"
+                              "点了会给出官方步骤。",
                  font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=620,
                  anchor="w").pack(fill="x", pady=(0, 6))
         self._legacy_rows = {}
+        self._legacy_vers = {}
+        self._legacy_pending = []
         for _d in legacy.LEGACY_LOADERS:
             outer = tk.Frame(oldbox, bg=PANEL2)
             outer.pack(fill="x", pady=3)
@@ -2959,14 +2963,16 @@ class MCLApp:
             tk.Label(row, text=_d["name"], font=(FONT, 11), fg=FG, bg=PANEL2,
                      width=20, anchor="w").pack(side="left", padx=(4, 4))
             st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 10), fg=FG_DIM,
-                          bg=PANEL2, width=32, anchor="w")
+                          bg=PANEL2, width=20, anchor="w")
             st.pack(side="left")
-            tk.Button(row, text="打开安装页", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
+            cb = ttk.Combobox(row, font=(FONT, 10), width=20, state="disabled")
+            cb.pack(side="left", padx=6)
+            tk.Button(row, text="安装", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
                       relief="flat", padx=10, pady=3,
-                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=8)
+                      command=lambda dd=_d: self._legacy_install(dd)).pack(side="left", padx=8)
             tk.Label(outer, text=_d["note"], font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
                      anchor="w").pack(fill="x", padx=(44, 8), pady=(0, 4))
-            self._legacy_rows[_d["key"]] = {"state": st}
+            self._legacy_rows[_d["key"]] = {"state": st, "cb": cb, "vers": []}
         try:
             self.ver_var.trace_add("write", lambda *a: self._legacy_refresh())
         except Exception:  # noqa: BLE001
@@ -3047,19 +3053,19 @@ class MCLApp:
                 pass
         hint = getattr(self, "_loader_era_hint", None)
         if hint is not None:
-            hint.configure(text="（老版本专用，一键安装请切回「现在加载器」）"
+            hint.configure(text="（老版本专用：每行右侧「安装」，能自动装的会直接装）"
                            if self._loader_era == "old" else "")
         self._legacy_refresh()
 
-    def _legacy_open(self, d):
+    def _legacy_open(self, d, url=None):
         try:
-            webbrowser.open(d["url"])
+            webbrowser.open(url or d["url"])
             self.set_status(f"已在浏览器打开 {d['name']} 的官方页面")
         except Exception as e:  # noqa: BLE001
             messagebox.showinfo("提示", f"打不开浏览器：{e}", parent=self._visible_parent())
 
     def _legacy_refresh(self, mcver=None):
-        """按当前选中的游戏版本，给「以前加载器」的每一行标上可用/不可用。"""
+        """按当前选中的游戏版本，给「以前加载器」的每一行标上可用/不可用，并刷新版本下拉。"""
         rows = getattr(self, "_legacy_rows", None)
         if not rows:
             return
@@ -3079,9 +3085,177 @@ class MCLApp:
                 elif legacy.matches(d, mcver):
                     r["state"].configure(text=f"✔ {mcver} 可用", fg=ACCENT)
                 else:
-                    r["state"].configure(text=f"此版本不支持（支持 {d['support']}）", fg=WARN)
+                    r["state"].configure(text=f"此版本不支持（{d['support']}）", fg=WARN)
             except Exception:  # noqa: BLE001
                 pass
+        self._legacy_sched_versions(mcver)
+
+    def _legacy_sched_versions(self, mcver):
+        """版本列表要联网取，输入版本号时会连续触发，这里做个 400ms 去抖。"""
+        h = getattr(self, "_legacy_ver_after", None)
+        if h:
+            try:
+                self.root.after_cancel(h)
+            except Exception:  # noqa: BLE001
+                pass
+        self._legacy_ver_after = self.root.after(400, lambda: self._legacy_query_versions(mcver))
+
+    def _legacy_query_versions(self, mcver=None):
+        """给版本下拉取「加载器自己的版本」：Ornithe 走 meta，Rift/Nil 走 GitHub 官方发布。"""
+        if mcver is None:
+            mcver = self.ver_var.get().strip()
+        mcver = str(mcver or "").strip()
+        rows = getattr(self, "_legacy_rows", None) or {}
+        cache = getattr(self, "_legacy_vers", None)
+        if cache is None:
+            cache = self._legacy_vers = {}
+        for k, r in rows.items():
+            d = legacy.BY_KEY.get(k)
+            cb = r.get("cb")
+            if not d or cb is None:
+                continue
+            if not mcver or not legacy.matches(d, mcver):
+                r["vers"] = []
+                try:
+                    cb.configure(values=[], state="disabled")
+                    cb.set("")
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
+            ck = (k, mcver)
+            if ck in cache:
+                self._legacy_fill_versions(k, cache[ck])
+                continue
+            if any(t.is_alive() for t, kk, mm in getattr(self, "_legacy_pending", []) if kk == k and mm == mcver):
+                continue
+            r["vers"] = []
+            try:
+                cb.configure(values=[], state="disabled")
+                cb.set("查询中…")
+            except Exception:  # noqa: BLE001
+                pass
+
+            def _job(kk=k, mm=mcver):
+                cache[(kk, mm)] = self._safe_loader_call(
+                    lambda: content.legacy_loader_versions(kk, mm))
+
+            t = threading.Thread(target=_job, daemon=True)
+            t.start()
+            if getattr(self, "_legacy_pending", None) is None:
+                self._legacy_pending = []
+            self._legacy_pending.append((t, k, mcver))
+        self.root.after(200, self._legacy_join_versions)
+
+    def _legacy_join_versions(self):
+        pending = getattr(self, "_legacy_pending", None) or []
+        alive = [p for p in pending if p[0].is_alive()]
+        self._legacy_pending = alive
+        if alive:
+            self.root.after(200, self._legacy_join_versions)
+            return
+        try:
+            cur = self.ver_var.get().strip()
+        except Exception:  # noqa: BLE001
+            cur = ""
+        for (k, mcver), res in list(getattr(self, "_legacy_vers", {}).items()):
+            if mcver == cur:
+                self._legacy_fill_versions(k, res)
+
+    def _legacy_fill_versions(self, key, result):
+        r = (getattr(self, "_legacy_rows", None) or {}).get(key)
+        if not r:
+            return
+        cb = r.get("cb")
+        d = legacy.BY_KEY.get(key) or {}
+        st, val = result if isinstance(result, tuple) and len(result) == 2 else ("ok", result)
+        vers = [str(v) for v in list(val or [])] if st == "ok" else []
+        if not vers:
+            # 没有官方版本清单的（Babric / ModLoader）：下拉只放一条占位，装法看「安装」里的说明
+            r["vers"] = []
+            tip = d.get("support") if d.get("install") != "auto" else "取不到版本列表"
+            try:
+                cb.configure(values=[str(tip)], state="disabled")
+                cb.set(str(tip)[:22])
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        r["vers"] = vers
+        try:
+            cb.configure(values=vers, state="readonly")
+            old = cb.get()
+            cb.set(old if old in vers else vers[0])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _legacy_pick_version(self, key, mcver=None):
+        r = (getattr(self, "_legacy_rows", None) or {}).get(key) or {}
+        cb = r.get("cb")
+        ver = cb.get().strip() if cb is not None else ""
+        return ver if ver in (r.get("vers") or []) else ""
+
+    def _legacy_install(self, d):
+        """「以前加载器」每行右侧的「安装」：能一键装的直接装，只有手动装法的给步骤。"""
+        mcver = self.ver_var.get().strip()
+        if not mcver:
+            messagebox.showinfo("提示", "请先在「版本名字」里选好游戏版本再装加载器",
+                                parent=self._visible_parent())
+            return
+        if not legacy.matches(d, mcver):
+            messagebox.showinfo(
+                "提示", f"{d['name']} 不支持 {mcver}\n它只支持：{d['support']}",
+                parent=self._visible_parent())
+            return
+        if d.get("install") != "auto":
+            self._legacy_manual(d, mcver)
+            return
+        title = f"安装 {d['name']} {mcver}"
+        pd = ProgressDialog(self._visible_parent(), title, "准备中…")
+        q = run_async(lambda: self._legacy_install_worker(d, mcver, pd),
+                      on_done=lambda r: self._loader_install_done(pd, r),
+                      on_error=lambda e: self._loader_install_err(pd, e))
+        poll_queue(self.root, q, lambda r: self._loader_install_done(pd, r),
+                   lambda e: self._loader_install_err(pd, e))
+
+    def _legacy_manual(self, d, mcver):
+        """没有一键装法的加载器：把官方步骤摆出来，并给个直达下载页的入口。"""
+        ver = self._legacy_pick_version(d["key"])
+        url = d["url"]
+        if d["key"] == "rift" and ver:
+            url = f"https://github.com/DimensionalDevelopment/Rift/releases/tag/{ver}"
+        steps = d.get("steps") or "这个加载器没有可自动化的安装接口。"
+        tips = f"（当前游戏版本 {mcver}"
+        if ver:
+            tips += f"，已选 {d['name']} {ver}"
+        tips += "）"
+        if messagebox.askyesno(f"安装 {d['name']}", f"{steps}\n\n{tips}\n\n现在打开官方页面？",
+                               parent=self._visible_parent()):
+            self._legacy_open(d, url)
+
+    def _legacy_install_worker(self, d, mcver, pd):
+        vdir = paths.versions_dir()
+        entry = self._find_entry(mcver)
+        if not entry:
+            raise RuntimeError(f"版本清单里找不到 {mcver}")
+        vj = self._version_json_typed(entry)
+        if not install.local_version_path(mcver).exists():
+            pd.set_text("正在下载游戏本体…")
+            install.ensure_version(vj, lambda m, dd, t: (pd.set_text(m), pd.set(dd, t)))
+        ver = self._legacy_pick_version(d["key"])
+        prog = lambda dd, t: pd.set(dd, t)  # noqa: E731
+        if d["key"] == "ornithe":
+            pd.set_text("正在安装 Ornithe…")
+            ent = content.ornithe_entry(mcver, ver or None)
+            if not ent:
+                raise RuntimeError(f"Ornithe 没有发布 {mcver} 的加载器")
+            vid = install.install_ornithe(mcver, ent, progress=prog, set_text=pd.set_text)
+            ver = ent["loader"]["version"]
+        elif d["key"] == "nilloader":
+            vid = install.install_nilloader(mcver, ver or install.NILLOADER_VERSION,
+                                            progress=prog, set_text=pd.set_text)
+            ver = ver or install.NILLOADER_VERSION
+        else:
+            raise RuntimeError(f"{d['name']} 暂不支持一键安装，请按提示手动装")
+        return {"msg": f"已安装 {d['name']} {ver}（{mcver}）", "vids": [vid]}
 
     def _loader_icon_photo(self, key, size=26):
         photos = getattr(self, "_loader_photos", None)
@@ -3374,8 +3548,9 @@ class MCLApp:
             if getattr(self, "_loader_era", "now") == "old":
                 messagebox.showinfo(
                     "提示",
-                    "「以前加载器」没有一键安装：点对应行的「打开安装页」下载后把 jar 放进 mods。"
-                    "\n要一键装加载器请切回「现在加载器」。",
+                    "「以前加载器」要按行装：点对应行右边的「安装」。\n"
+                    "Ornithe、NilLoader 能一键装（先在上面选好它自己的版本）；"
+                    "Babric、Rift、ModLoader 只有官方手动装法，点了会给步骤。",
                     parent=self._visible_parent())
                 return
             messagebox.showinfo("提示", "请先把某个加载器的版本下拉从「不选择加载器」改成要装的版本", parent=self._visible_parent())

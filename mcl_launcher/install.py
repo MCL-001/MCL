@@ -783,10 +783,16 @@ def build_command(vj: dict, account: dict, java_exe: str, memory_mb: int,
         mc_args = vj.get("minecraftArguments", "")
         game_args = [_replace_tokens(p, tok) for p in mc_args.split(" ") if p]
 
+    # 版本 json 自带的额外 JVM 参数（MCL 自己的扩展字段 mclJvm）。
+    # 老版本（1.12 及更早）的原版 json 用的是 minecraftArguments，一旦子 json 里
+    # 出现 "arguments" 就会把原版游戏参数和 -Djava.library.path 挤掉，
+    # 所以老加载器（Ornithe / NilLoader）统一走 mclJvm，而不是 arguments.jvm。
+    for piece in (vj.get("mclJvm") or []):
+        jvm.append(_replace_tokens(str(piece), tok))
+
     # 兜底1：确保 -cp 存在（fabric/quilt 等 json 不自带 -cp 模板时 classpath 会丢）
     if "-cp" not in jvm:
-        jvm = ["-cp", classpath] + jvm
-    # Forge 1.17+ / NeoForge：BootstrapLauncher 从 -DlegacyClassPath 或 java.class.path
+        jvm = ["-cp", classpath] + jvm    # Forge 1.17+ / NeoForge：BootstrapLauncher 从 -DlegacyClassPath 或 java.class.path
     # 拿原版类路径（PCL2/HMCL 同样显式传入，避免 -cp 被 -p 抢占后读不到）
     if vj.get("mainClass", "").endswith("BootstrapLauncher") and not any(
             a.startswith("-DlegacyClassPath=") for a in jvm):
@@ -1083,6 +1089,122 @@ def install_neofabric(mcver: str, loader_ver: str = NEOFABRIC_LOADER_VERSION,
             ensure_library(lib)
         except Exception as e:  # noqa: BLE001
             log.warning("NeoFabric 依赖下载失败 %s: %s", lib.get("name"), e)
+    return vid
+
+
+# ------------------------------------------------------- 老加载器（Ornithe / NilLoader）
+NILLOADER_VERSION = "1.3.5"
+# NilLoader 已从 GitHub 迁到 self-hosted 的 git.sleeping.town（国内经常连不上），
+# 旧 GitHub 地址留作兜底（老版本 tag 仍在的部分镜像/缓存可能还能命中）
+NILLOADER_URLS = (
+    "https://git.sleeping.town/Nil/NilLoader/releases/download/{v}/NilLoader-{v}.jar",
+    "https://github.com/exaskye/NilLoader/releases/download/{v}/NilLoader-{v}.jar",
+    "https://github.com/unascribed/NilLoader/releases/download/{v}/NilLoader-{v}.jar",
+)
+
+
+def install_ornithe(mcver: str, entry: dict, progress=None, set_text=None) -> str:
+    """Ornithe（1.0–1.14.4 的 Fabric 分支）没有官方 installer CLI，
+    但 meta 的 launcherMeta 给全了依赖库和主类，直接生成版本 json 就等价于装好。"""
+    import time
+
+    from . import content as _content
+
+    def say(t):
+        if set_text:
+            set_text(t)
+
+    entry = entry or {}
+    loader = entry.get("loader") or {}
+    lv = str(loader.get("version") or "").strip()
+    if not lv:
+        raise RuntimeError("Ornithe 没有发布这个游戏版本的加载器")
+    meta = entry.get("launcherMeta") or {}
+    main = (meta.get("mainClass") or {}).get("client")
+    if not main:
+        raise RuntimeError("Ornithe meta 里没有客户端 mainClass，无法生成版本")
+
+    libs = []
+    if loader.get("maven"):
+        libs.append({"name": loader["maven"], "url": _content.ORNITHE_MAVEN})
+    cal = entry.get("calamus") or {}
+    if cal.get("maven"):
+        libs.append({"name": cal["maven"], "url": _content.ORNITHE_MAVEN})
+    ml = meta.get("libraries") or {}
+    for sec in ("client", "common"):
+        for lib in (ml.get(sec) or []):
+            item = {k: lib[k] for k in ("name", "url", "md5", "sha1", "sha256", "size")
+                    if lib.get(k) is not None}
+            if item.get("name") and item not in libs:
+                libs.append(item)
+
+    vid = f"ornithe-loader-{lv}-{mcver}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    vj = {"id": vid, "inheritsFrom": mcver, "type": "release",
+          "releaseTime": now, "time": now, "mainClass": main,
+          # mclJvm 而不是 arguments：老版本原版 json 用 minecraftArguments，
+          # 加了 arguments 会把原版游戏参数和 natives 路径挤掉
+          "mclJvm": ["-DFabricMcEmu= net.minecraft.client.main.Main "],
+          "libraries": libs}
+    d = paths.versions_dir() / vid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{vid}.json").write_text(json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    say("正在补全 Ornithe 依赖库…")
+    for lib in libs:
+        try:
+            ensure_library(lib)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Ornithe 依赖下载失败 %s: %s", lib.get("name"), e)
+    return vid
+
+
+def install_nilloader(mcver: str, ver: str = NILLOADER_VERSION,
+                      progress=None, set_text=None) -> str:
+    """NilLoader 是 java agent（兼容任何能改 JVM 参数的启动器）：
+    jar 放进本启动器的 libraries，再用 mclJvm 加 -javaagent 指过去。"""
+    import time
+
+    def say(t):
+        if set_text:
+            set_text(t)
+
+    ver = str(ver or NILLOADER_VERSION).strip()
+    if ver[:1] in ("v", "V"):
+        ver = ver[1:]
+    rel = f"mcl/nilloader/NilLoader/{ver}/NilLoader-{ver}.jar"
+    dst = paths.libraries_dir() / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not dst.exists() or dst.stat().st_size < 2048:
+        say("正在下载 NilLoader…")
+        last = None
+        for tpl in NILLOADER_URLS:
+            try:
+                net.download(tpl.format(v=ver), dst, progress=progress)
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+                log.warning("NilLoader 下载失败 %s: %s", tpl.format(v=ver), e)
+                try:
+                    dst.unlink()
+                except OSError:
+                    pass
+        else:
+            raise RuntimeError(
+                "NilLoader 官方 jar 现在放在 git.sleeping.town（国内网络经常连不上），自动下载失败：%s\n"
+                "手动办法：下载 NilLoader-%s.jar 放到\n%s\n然后再点一次「安装」即可完成。"
+                % (last, ver, dst))
+    if dst.stat().st_size < 2048:
+        raise RuntimeError("NilLoader jar 下载不完整，请稍后重试")
+
+    vid = f"nilloader-{ver}-{mcver}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    vj = {"id": vid, "inheritsFrom": mcver, "type": "release",
+          "releaseTime": now, "time": now,
+          "mclJvm": [f"-javaagent:${{library_directory}}/{rel}"]}
+    d = paths.versions_dir() / vid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{vid}.json").write_text(json.dumps(vj, ensure_ascii=False, indent=2), encoding="utf-8")
     return vid
 
 

@@ -1477,6 +1477,111 @@ def quilt_installer_info():
     return _fabric_like_installer(QUILT_META)
 
 
+# ------------------------------------------------------- Ornithe（给老版本用的 Fabric）
+# Ornithe 的 meta 和 Fabric v2 结构一致：
+#   /v2/versions/loader/<游戏版本> → [{loader:{version,stable,maven},
+#                                     calamus:{...}, launcherMeta:{libraries,mainClass}}]
+# launcherMeta 里已经给全了依赖库和主类，所以不需要跑官方安装器，直接生成版本 json。
+ORNITHE_META = "https://meta.ornithemc.net"
+ORNITHE_MAVEN = "https://maven.ornithemc.net/releases/"
+_GH_HEADERS = {"User-Agent": "MCL", "Accept": "application/vnd.github+json"}
+_GH_CACHE = {}
+
+
+def ornithe_loader_entries(mcver):
+    """Ornithe 为该游戏版本发布过的 loader 条目（meta 原样）；不支持该版本时返回 []"""
+    import urllib.error
+    mcver = str(mcver or "").strip()
+    if not mcver:
+        return []
+    try:
+        data = net.get_json(f"{ORNITHE_META}/v2/versions/loader/{urllib.parse.quote(mcver)}",
+                            timeout=20)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return []
+        raise
+    return [x for x in (data or []) if (x.get("loader") or {}).get("version")]
+
+
+def ornithe_loader_versions(mcver):
+    return [x["loader"]["version"] for x in ornithe_loader_entries(mcver)]
+
+
+def ornithe_entry(mcver, loader_ver=None):
+    """挑一条 loader 条目：指定版本就精确匹配，否则最新的稳定版（都非稳定就取最新）。"""
+    entries = ornithe_loader_entries(mcver)
+    if not entries:
+        return None
+    want = str(loader_ver or "").strip()
+    if want:
+        for x in entries:
+            if x["loader"]["version"] == want:
+                return x
+    for x in reversed(entries):
+        if x["loader"].get("stable"):
+            return x
+    return entries[-1]
+
+
+def _gh_get(path, timeout=20):
+    # GitHub 未授权接口限 60 次/小时，这里做 10 分钟内存缓存（切换版本时会重复查）
+    import time
+    key = str(path)
+    now = time.time()
+    hit = _GH_CACHE.get(key)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    data = net.get_json("https://api.github.com" + path, timeout=timeout, headers=_GH_HEADERS)
+    _GH_CACHE[key] = (now, data)
+    return data
+
+
+def github_tags(repo, limit=40):
+    """GitHub 仓库的 tag 列表（新的在前）"""
+    data = _gh_get(f"/repos/{repo}/tags?per_page={int(limit)}")
+    return [x.get("name") for x in (data or []) if x.get("name")]
+
+
+def github_release_tags(repo, limit=30):
+    """GitHub 仓库的 release tag 列表（新的在前）"""
+    data = _gh_get(f"/repos/{repo}/releases?per_page={int(limit)}")
+    return [x.get("tag_name") for x in (data or []) if x.get("tag_name")]
+
+
+def _sort_build_desc(tags):
+    """Rift 的版本号形如 v1.0.4-106：按最后的 build 号从新到旧排。"""
+    def key(t):
+        tail = str(t).rsplit("-", 1)[-1]
+        return int(tail) if tail.isdigit() else -1
+    return sorted(tags or [], key=key, reverse=True)
+
+
+def legacy_loader_versions(key, mcver):
+    """「以前加载器」能选的版本列表（只有官方给得出清单的才返回，其余返回 []）。"""
+    key = str(key or "")
+    mcver = str(mcver or "").strip()
+    if key == "ornithe":
+        try:
+            return ornithe_loader_versions(mcver)
+        except Exception:  # noqa: BLE001
+            return []
+    if key == "rift":
+        try:
+            return _sort_build_desc(github_tags("DimensionalDevelopment/Rift", 60))
+        except Exception:  # noqa: BLE001
+            return []
+    if key == "nilloader":
+        # GitHub 上 NilLoader 的 release 列表常常是空的（已迁到 git.sleeping.town），
+        # 取不到就直接给已知的最新版，安装时还会再试多个源
+        try:
+            tags = github_release_tags("unascribed/NilLoader", 30)
+        except Exception:  # noqa: BLE001
+            tags = []
+        return tags or ["1.3.5"]
+    return []
+
+
 # NeoFabric 没有 meta 接口：版本、安装器、Loader 全是安装器里写死的固定值。
 # 支持的游戏版本来自 NeoFabricReleaseProvider.MINECRAFT_VERSIONS（18 个正式版）。
 NEOFABRIC_LOADER_VERSION = "1.2.0"
@@ -1538,6 +1643,14 @@ TYPE_ICONS = {
 _PRE_RE = re.compile(r"-pre\d*|-rc\d*|snapshot|-snap", re.I)
 _APRIL_RE = re.compile(r"april|fool|愚人", re.I)
 
+
+# 老加载器图标（Babric / Ornithe / Rift / NilLoader 取自各自官方账号头像，
+# ModLoader 官方没有 logo，按 Minecraft 木箱风自绘）
+LOADER_ICONS["babric"] = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACVklEQVR42u2Xz24TMRDGf2N786dtRC5FQogLJ0CcuPEAvfC89AF4hyIOqFcaBILQAAnZXQ8He/8l3qgSLOVQS5ZW9uz425nZbz7LcrlUAFBQBSQ8DzKib5H4DK7Zs4jLBjy8AaFlAVpWABTE4jcryusFGDNsAHyJnd3HTOegJQ5VxDnK6wXfL14j2TimYggABt2uOX56xvjkFM2LdgoMko0RNywA1IPYesl1DFSbOciofGsPALQ124nrcZZM8iE73XuvlQIB4zrhCYh94hwJdlWkRGLkUra22RcTz2iASuABQX2O5ptuwRQbflych3UxYS3fMH38ktGDZ2j+K5hmY/JPl/x8/wZxoybM4jh+/gozmYEvAAN4xE0QOwK0ioAiNgsF2AaQjxJhVSSbYqZz1K0BCcU7OkqmxYxPMNN7EUD0pb6OnusWYNGtWF/0pN+Hvcqpt+nwQyCctu1Orbj+IpIDBdje/zM7wy2POwC3DmCfivdos49Sm1/pIH3v0XuvHjBdPVA1jmRPyZBsGm0FySaIzdK2bhw6rLf1n6C+AJ/SA6tFOLgWDtsIQlroDcXqI3L1NuwjiM0ovn1ovdtEKv98GUhKy8gZXT0gy69fVLIJ26t3XT0Q1VmgzF0eKsMXtHBhDGJcgofy2Ad29MCjF2i+voEeSORWjAPr0vneS8FoCD2gN5dtycLWOx64A/BfUrHUsmuwm0ntPyVItETzdZfjh7iY5OuO0nJI4GY7O+XoyRli7IAAwr3QzR+GfiBSqeLIhD0N5a9fT7rNqJ2C4t9UXqsd/wbqXTBIhf5sbAAAAABJRU5ErkJggg=="
+LOADER_ICONS["ornithe"] = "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"
+LOADER_ICONS["rift"] = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAFYklEQVR42pWXS2yUVRTHf/d+38x0Hl+nM50+py1pSwuEl2jUTTUuCBuREBNNCIRGcWWIgYXBhbrwERJdgAYTFpLGsDAaJT5w5cJ3fADhISyMgiIVWtpibYqd1/cdF71f/abMo73Jyfe4955z7rnn/M85iupDARpwzXcL8DDwILAB6AFSZm4a+BO4AHwDfAaMmzkL8ABhGUMH3tcDbwHXDZMFUoa4k8aAo8BdVXjWHJZ5RoFXgbkAYw8oGat4i/67Zi74Pw+8BsQX8a4rfBD4IcCoGGTsn7pNW5JQqpIFPLPH/z4FrKmnhD+xCbhWSbBPtlFiTzwpj0YTokCsylcRVOQ6cH81Jfz76Qf+CgivxHTBAidbsnIs3SaA6CprDZXMcxxYvdgnfG+PAT/VE66NAr1WSCa6+uX3zj5ptSxRS1fiHOAYmUqbFw94HrjXLLRrxaYATyQacZRFp20zHEsiZq6Of5WAjcCLRqZWZt9q4CwQMt+qWmx6QJ8d4uu2bmJKoxVMuS5D49cYc0sos6bKCDr1PcAlbX7sBSLmXVU7uTJTLyczZLRFASEnQrcd4mAyYzarWpbwDRgB9vlmyQBHgES10yuz0AX2Ok3sd9LkgJjShJViToRN4QgTnsupQg67Nuz5MlYAxy3gMWBXtdPrAB7viDkca+5gVjxG3RK/FAtMeS62UsS1Zns0waVigYulAlbguBUU8Aw4/Qowshg4/LgOxvYBJy2F7gEZaW6XoUhUYgEAatJatkUT8kGmUwrdg7LfSZVFjXUnZPsR8S7AafPhVgqfDaGIfNqSlfFsv2yLxsvm9sSTcqAxXYaG26MJudbZJx9lsrI2FK4Wkj64/QxwczHKOVrLQ5GYvJlqlamulXKls1fWGWYRpUSDPBlvFOlZJbJitRxKtYgFYhtF+u2QnG1fIZNdK+WNVKtsbohJWmuJKiUhs9/Im7GBJv9yOi2bLQ0xdsUbGYpEiVgWeMIL05NcLBawjY8LQqPWxmOElLbwgJDMx/HlUpHnpic42drFM8lmnkok+TGf4/1/Z/giN8eVUsEPVYfg3YeUkrjS0qIt2dIQk8OpFhnt7Jd/ugZkn9NU5hOO0nKwKSMj6XbptUNlJn460SSTXf3yW2evvJLMyFAkKkmtJaJUpfRdfgWLacAOy9F0m0jPKvmurUeG443SZdl3rGvWljwec+T7th6Z7R6Ql5LN0l5h3SKaUcAZ4G4fGoPJQQKotrUhzkimg4xlcbVY5HKpwFW3RN4TOiybNeEwg3aYC4U8u6ducL6YX8DfsuP+j4gKuKSAd4DdJgoqpkllJjeGwpzIZGm37Xk4U/OolxehQSk+n7vNjqkx/vZc7EBYVRi+rPc08GWtkskvdWwU54sFhqfGmPPmIfiW5zLhungCZ/I5dhrhViDQa6AhwFeWKRSGDRRXzQWeSZF/uCVchK2xBHMihJWmJB47psa4XCpioRaq2BoJSQO3gH3aOOGJgGmqDtfsPDI7zal8jqjSJJRi5PYMpws5bBRu/eLXd6uPTfEDwDpTQLqVSrAg+aG4M+ZIoWdQrmf7ZcAOLaUgCRaveVPal9Vnr9erhoLlmKOUjGb75MNMR9n/OuTzPhyU7UddwoRkMFlULcsAOZ5ul2edlCgQG1VPeCmA/8lAgJVFwKBpKmoq4VfFu2ONsrkhtpyidBJYWy3q/Ku4D7hRqyz3zb0+FJZWbdW7c9/sN4GhpfYGawPXUVWRKtheqTE5Z1q8ZXVHjnHMXIBRpfarUtsWVPxQIOPWFV6pkdwIvA1MsDRP9+96xOSYms2pWkZ7ngUeAR4wSvX4+RyYNe35eeBb4BNgdCnt+X80jfdf/mwwXgAAAABJRU5ErkJggg=="
+LOADER_ICONS["nilloader"] = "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"
+LOADER_ICONS["modloader"] = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABYUlEQVR42u2XsUrDUBiFv7TF0UFLCkFLgq0iWMTayUGqQ0FXwaHg6uDgoKsP0MEn6AP0Heykg1vR0hSpZtC2oBJQdKpLcp0KTUBMjU075B9/bnLOPZzz33thzCW5G4WMLEYJWNVNB2bMDZ5Ly6PetBgkEQkYnFxadqgsucEXkzND/fDy5gmAfFb1tP6h8w5AzTCp6qYUGbcJQwIhgdhPrh62vH6nxKf9KVCulDg6OXD0Do+LlCul/1HgtzwL2ya1MMfWuoYQgqvbNnJiFmHbnmZBfw748sDbq0lcSQCQVBW6nZdgTfj82EHRkgCsrC7RrN8HTaCLos0DsJxJcdcwgkvBvmVzcd1irbBNo/1BDuj1vrAs21MSfKegX3q9xV5xx9fu/5SCaDRCPqsy1ftkY3OXs9NzR3/YFITHcXgWTJ4CXs3k14ThhWRiCEhBP0wGh5BDgapuSjXDDBR8Ih6nY69vSgOXQV+TgO4AAAAASUVORK5CYII="
 
 def effective_type(vj, vid=""):
     """按版本号纠正 type。
