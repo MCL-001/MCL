@@ -85,6 +85,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: 只截取当前版本的更新说明
+        # CHANGELOG.txt 按版本倒序累积：Release 正文只保留最上面当前版本这一段，
+        # 下一个「构建 N 更新说明」标题之前的内容全部丢掉
+        run: |
+          awk '
+            /^构建 [0-9]+ 更新说明/ { if (seen++) exit }
+            /^=+$/ { next }
+            { print }
+          ' CHANGELOG.txt | sed '/^[[:space:]]*$/N;/^\n$/D' > RELEASE_BODY.md
+          cat RELEASE_BODY.md
       - name: 创建 / 更新 Release 并挂载产物
         uses: softprops/action-gh-release@v2
         with:
@@ -93,6 +103,6 @@ jobs:
           # 正式版 tag（如 v1.0.03.00）自动 prerelease=false，成为 latest
           name: MCL ${{ github.ref_name }}
           files: artifacts/**/*
-          body_path: CHANGELOG.txt
+          body_path: RELEASE_BODY.md
           generate_release_notes: false
           prerelease: ${{ contains(github.ref_name, 'Beta') }}
