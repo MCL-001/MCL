@@ -85,8 +85,8 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
-MCL_STAGE = "Beta_version5"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "275"
+MCL_STAGE = "Beta_version6"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "276"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
@@ -3679,6 +3679,16 @@ class MCLApp:
             else:
                 raise RuntimeError(f"NeoForge 安装器下载失败：{last_err}")
             pd.set_text("正在安装…")
+            # 安装器的库全挂在 maven.neoforged.net 上，国内经常卡死在这里，
+            # 结果就是一个「json 有了、库没齐」的实例（启动时 neoforge/minecraft [MISSING]）。
+            # 先按 install_profile 从国内镜像把库预下载好，安装器就只剩本地跑 processor。
+            pd.set_text("预下载安装器依赖（国内镜像）…")
+            try:
+                install.seed_installer_libraries(
+                    jar, progress=lambda m, d, t: pd.set(d, t), set_text=lambda m: pd.set_text(m))
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger("mcl.ui").warning("预下载安装器依赖出错（继续尝试安装）：%s", e)
+            pd.set_text("正在安装…")
             cmd = [java_exe, "-jar", str(jar), "--installClient", root_dir]
         elif sel == "optifine":
             url = content.optifine_installer_url(mcver, ver)
@@ -3710,6 +3720,18 @@ class MCLApp:
                     fid = self._rename_version_dir(d.name, mcver, sel, ver, use_custom=not multi)
                     new_fids.append(fid)
                     self._finalize_standalone(fid, mcver, base_was_absent)
+                    if sel == "neoforge":
+                        # 安装器被网络卡住时只会写个 json 就退出，剩下的库和
+                        # processor 产物全没有。这里当场查出来直接报错，
+                        # 不让玩家带着半成品实例去启动（那样只会看到 [MISSING] 崩溃）。
+                        miss = install.neoforge_missing_parts(ver, fid, jar)
+                        if miss:
+                            raise RuntimeError(
+                                "NeoForge 安装没有跑完，缺这些文件：\n  - "
+                                + "\n  - ".join(miss)
+                                + "\n\n多半是官方安装器在 maven.neoforged.net 上下载卡住了。"
+                                  "请重试一次；还不行就换个网络环境再装（或者先用别的启动器装好这套 NeoForge，"
+                                  "再回 MCL 打开同一个 .minecraft）。")
         # 4. Fabric 安装完成后自动附带安装 Fabric API；Quilt 附带 QSL/QFAPI
         extra = ""
         if sel == "fabric":

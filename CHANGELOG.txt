@@ -1,3 +1,27 @@
+构建 276 更新说明（1.0.02.00 Beta_version6）
+====================================
+
+1. 装 NeoForge 不再出现「库没下全」的半成品实例
+   · 安装前先按安装器自带的 install_profile.json，把这次安装要用的
+     70 个依赖库从国内镜像（浙大 BMCLAPI / BMCLAPI2）预先下好；
+     官方安装器只剩本地跑 processor，不会卡在 maven.neoforged.net 上
+   · 安装完成后当场自检：neoforge-<版本>-universal.jar /
+     neoforge-<版本>-client.jar 少了任何一个，直接弹窗说清楚缺哪个、
+     可能是什么原因，不再让玩家拿着半成品实例去启动
+     （之前的表现就是日志里 neoforge、minecraft 模块 [MISSING]，
+      然后 DisplayWindow.updateModuleReads 抛 NoSuchElementException）
+
+2. 启动前复核库文件，缺文件不再悄悄跳过
+   · 版本 json 里声明、磁盘上没有的库，启动前统一报出来（附前几个文件名），
+     而不是在 classpath 里默默漏掉、等到进游戏才报看不懂的 NoClassDefFound
+   · classpath 跳过缺失的库时会写入日志，方便对着日志排查
+
+3. NeoForge universal 包缺了能自动补
+   · 启动/补全时发现 libraries/net/neoforged/neoforge/<版本>/ 下缺
+     universal.jar，会从镜像自动下载补上；client.jar 是安装器现场生成的，
+     补不了，会在日志里提示重装一次 NeoForge
+
+
 构建 275 更新说明（1.0.02.00 Beta_version5）
 ====================================
 

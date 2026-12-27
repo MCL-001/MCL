@@ -626,6 +626,20 @@ def ensure_version(vj: dict, progress=None) -> dict:
             ) from e
         if progress:
             progress(f"完成 {name}", i + 1, total)
+    # 库文件逐个下载时偶发静默失败（磁盘满、镜像 404），少了任何一个
+    # classpath 都会悄悄跳过去，游戏启动后才报 NoClassDefFound 之类看不懂的错。
+    # 这里统一复核一遍，缺了就直接说清楚缺哪些。
+    miss = missing_library_files(vj)
+    if miss:
+        raise RuntimeError(
+            "有 %d 个库文件没下载完整（例如 %s）。\n"
+            "请检查磁盘空间和网络后重试，或在版本设置里点「补全文件」。" % (
+                len(miss), "、".join(miss[:3])))
+    try:
+        for note in ensure_neoforge_parts(vj):
+            log.warning("NeoForge 文件检查：%s", note)
+    except Exception as e:  # noqa: BLE001
+        log.warning("NeoForge 文件检查失败：%s", e)
     return vj
 
 
@@ -674,6 +688,8 @@ def build_classpath(vj: dict, client_jar: Path) -> str:
             continue
         p = paths.libraries_dir() / rel
         if not p.exists():
+            # 库没下全时不要悄悄跳过：至少留一条日志，方便对着日志查缺了哪个
+            log.warning("classpath 跳过缺失的库：%s", rel)
             continue
         key = _gaid(lib)
         if key in seen:
@@ -1090,6 +1106,198 @@ def install_neofabric(mcver: str, loader_ver: str = NEOFABRIC_LOADER_VERSION,
         except Exception as e:  # noqa: BLE001
             log.warning("NeoFabric 依赖下载失败 %s: %s", lib.get("name"), e)
     return vid
+
+
+# ---------------------------------------------------------------- NeoForge / Forge 安装器辅助
+# 安装器要用的库全在 maven.neoforged.net，国内经常几十 KB/s 甚至直接卡死；
+# MCL 这边等不到结果，只能拿到「json 有了、库没齐」的半成品实例，启动时
+# 就会看到 neoforge / minecraft 模块 [MISSING] 加 NoSuchElementException。
+# 所以安装器开跑之前，先按 install_profile.json 把这些库从国内镜像拉下来。
+NEOFORGE_MIRRORS = (
+    "https://mirror.zju.edu.cn/bmclapi/",
+    "https://bmclapi2.bangbang93.com/maven/",
+)
+_MAVEN_PREFIXES = (
+    "https://maven.neoforged.net/releases/",
+    "https://maven.minecraftforge.net/",
+    "https://libraries.minecraft.net/",
+)
+
+
+def installer_profile(jar) -> dict:
+    """读安装器 jar 里的 install_profile.json（NeoForge / Forge 通用格式）。"""
+    with zipfile.ZipFile(str(jar)) as z:
+        return json.loads(z.read("install_profile.json").decode("utf-8"))
+
+
+def installer_profile_libraries(jar) -> list:
+    """install_profile 里列出的全部库：[(name, artifact_dict), ...]"""
+    out = []
+    for lib in installer_profile(jar).get("libraries") or []:
+        art = (lib.get("downloads") or {}).get("artifact") or {}
+        if art.get("path"):
+            out.append((lib.get("name") or "", art))
+    return out
+
+
+def seed_installer_libraries(jar, progress=None, set_text=None) -> int:
+    """预下载安装器依赖（镜像优先），返回真正下载的个数。
+
+    已有且大小对得上的文件直接跳过，所以重复安装/重试不会重复下载。
+    """
+    items = installer_profile_libraries(jar)
+    total = len(items)
+    got = 0
+    for i, (name, art) in enumerate(items):
+        rel = art["path"].replace("\\", "/")
+        dest = paths.libraries_dir() / rel
+        if progress:
+            progress(f"预下载安装器依赖 {i + 1}/{total}", i, total)
+        if set_text and i % 4 == 0:
+            set_text(f"预下载安装器依赖 {i + 1}/{total}：{name}")
+        size = art.get("size")
+        if dest.exists() and dest.stat().st_size > 0:
+            if not size or dest.stat().st_size == size:
+                continue
+        url = art.get("url") or ""
+        rel_m = url
+        for pref in _MAVEN_PREFIXES:
+            if rel_m.startswith(pref):
+                rel_m = rel_m[len(pref):]
+                break
+        urls = [m + rel_m for m in NEOFORGE_MIRRORS] if rel_m else []
+        if url:
+            urls.append(url)
+        last = None
+        for u in urls:
+            try:
+                net.download(u, dest, sha1=art.get("sha1"))
+                got += 1
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+        else:
+            log.warning("安装器依赖下载失败 %s: %s", rel, last)
+    return got
+
+
+def neoforge_processor_outputs(ver: str) -> list:
+    """NeoForge 安装器 processor 阶段才会生成的两个 jar（不在任何 json 的库里）。"""
+    base = f"net/neoforged/neoforge/{ver}"
+    return [
+        (f"neoforge-{ver}-universal.jar", f"{base}/neoforge-{ver}-universal.jar"),
+        (f"neoforge-{ver}-client.jar", f"{base}/neoforge-{ver}-client.jar"),
+    ]
+
+
+def maven_coord_to_path(coord: str) -> str:
+    """net.neoforged:neoforge:1.0:client -> net/neoforged/neoforge/1.0/neoforge-1.0-client.jar"""
+    parts = coord.split(":")
+    if len(parts) < 3:
+        return ""
+    group, art, ver = parts[0].replace(".", "/"), parts[1], parts[2]
+    cls = "-" + parts[3] if len(parts) > 3 and parts[3] else ""
+    return f"{group}/{art}/{ver}/{art}-{ver}{cls}.jar"
+
+
+def _neoforge_expected_files(ver: str, jar=None) -> list:
+    """按安装器 install_profile 推出这次安装「必须存在」的文件（相对 libraries）。"""
+    if jar is None:
+        return [rel for _, rel in neoforge_processor_outputs(ver)]
+    try:
+        prof = installer_profile(jar)
+    except Exception:  # noqa: BLE001
+        return [rel for _, rel in neoforge_processor_outputs(ver)]
+    want = []
+    for lib in prof.get("libraries") or []:
+        art = (lib.get("downloads") or {}).get("artifact") or {}
+        name = lib.get("name") or ""
+        if name.startswith(f"net.neoforged:neoforge:{ver}:") and art.get("path"):
+            want.append(art["path"].replace("\\", "/"))
+    patched = ((prof.get("data") or {}).get("PATCHED") or {})
+    coord = patched.get("client") if isinstance(patched, dict) else None
+    if isinstance(coord, str) and coord.startswith("[") and coord.endswith("]"):
+        p = maven_coord_to_path(coord[1:-1])
+        if p:
+            want.append(p)
+    return want or [rel for _, rel in neoforge_processor_outputs(ver)]
+
+
+def neoforge_missing_parts(ver: str, fid: str = "", jar=None) -> list:
+    """安装收尾自检：NeoForge 该有的东西缺了哪些（返回给人看的中文列表）。"""
+    miss = []
+    for rel in _neoforge_expected_files(ver, jar):
+        p = paths.libraries_dir() / rel
+        if not p.exists() or p.stat().st_size == 0:
+            miss.append(f"libraries/{rel}")
+    if fid:
+        jf = paths.versions_dir() / fid / f"{fid}.json"
+        if not jf.exists():
+            miss.append(f"versions/{fid}/{fid}.json")
+    return miss
+
+
+def missing_library_files(vj: dict) -> list:
+    """版本 json 里声明、但磁盘上没有（或 0 字节）的库，返回相对路径列表。"""
+    miss = []
+    for lib in vj.get("libraries", []):
+        if not rule_allows(lib.get("rules")):
+            continue
+        _, _, rel = lib_download_info(lib)
+        if not rel:
+            continue
+        p = paths.libraries_dir() / rel
+        if not p.exists() or p.stat().st_size == 0:
+            miss.append(rel)
+    return miss
+
+
+def neoforge_version_of(vj: dict) -> str:
+    """从 --fml.neoForgeVersion 参数里取 NeoForge 版本（1.20.5+ 的官方写法）。"""
+    args = (vj.get("arguments") or {}).get("game") or []
+    flat = []
+    for entry in args:
+        if isinstance(entry, list):
+            flat.extend(str(x) for x in entry)
+        elif isinstance(entry, str):
+            flat.append(entry)
+    for i, a in enumerate(flat):
+        if a == "--fml.neoForgeVersion" and i + 1 < len(flat):
+            return flat[i + 1]
+        if a.startswith("--fml.neoForgeVersion="):
+            return a.split("=", 1)[1]
+    return ""
+
+
+def ensure_neoforge_parts(vj: dict) -> list:
+    """NeoForge 安装器才产出的 jar（不在版本 json 的库里）。
+
+    universal 是纯 maven 包，缺了能从镜像补；client 是 processor 现场生成的，
+    补不了，只能提示重装。
+    """
+    ver = neoforge_version_of(vj)
+    if not ver:
+        return []
+    notes = []
+    for label, rel in neoforge_processor_outputs(ver):
+        dest = paths.libraries_dir() / rel
+        if dest.exists() and dest.stat().st_size > 0:
+            continue
+        if label.endswith("-universal.jar"):
+            urls = [m + rel for m in NEOFORGE_MIRRORS]
+            urls.append("https://maven.neoforged.net/releases/" + rel)
+            for u in urls:
+                try:
+                    net.download(u, dest)
+                    notes.append(f"已补上 {label}")
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            else:
+                notes.append(f"缺 {label}")
+        else:
+            notes.append(f"缺 {label}（安装器 processor 产物，只能重装一次 NeoForge 才有）")
+    return notes
 
 
 # ------------------------------------------------------- 老加载器（Ornithe / NilLoader）
