@@ -76,6 +76,14 @@
   /* 历史版本每条留出呼吸感：内边距放宽，名称行与下面的链接行也分开一点 */
   .rows--compact > li { padding-block: 20px; row-gap: 10px; }
   .rows--compact > li > p { margin-top: 2px; }
+  /* 版本抽屉：所有版本竖着排在这一栏里，内高固定、超出就滚，页面不会越拉越长 */
+  .ver-drawer { max-height: 520px; overflow-y: auto; overscroll-behavior: contain;
+    padding-right: 12px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .ver-drawer::-webkit-scrollbar { width: 6px; }
+  .ver-drawer::-webkit-scrollbar-track { background: transparent; }
+  .ver-drawer::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
+  .ver-drawer::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  .ver-note { margin-top: var(--s-5); font-size: 14px; line-height: 1.7; color: var(--muted); max-width: 40ch; }
   .code-tag { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.04em; color: var(--accent); }
   @media (max-width: 639px) {
     .nav__toggle { margin-left: auto; }
@@ -320,38 +328,72 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="releases-h">历史版本记录。</h2>
-        <p>预发布版不占 latest 通道；正式版走最新发布入口。</p>
+        <p>每个版本都带安装包和更新说明，想回退旧版就在右边抽屉里挑。</p>
       </div>
       <div class="grid grid--top">
-        <ul class="rows rows--compact span-6" id="verReleases" role="img" aria-label="历史版本清单：Beta_version7、1.0.01.00 正式版、1.0.00.00 正式版">
-          <li>
-            <span class="rows__name">Beta 1.0.02.00 Beta_version7</span>
-            <span class="rows__value">构建 277 · 2026-12-27 · 预发布</span>
-            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">更新说明</a></p>
-          </li>
-          <li>
-            <span class="rows__name">1.0.01.00 正式版</span>
-            <span class="rows__value">构建 265 · 长期稳定版</span>
-            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">更新说明</a></p>
-          </li>
-          <li>
-            <span class="rows__name">1.0.00.00 正式版</span>
-            <span class="rows__value">首个正式版</span>
-            <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.00.00">更新说明</a></p>
-          </li>
-          <li>
-            <span class="rows__name">全部历史版本</span>
-            <span class="rows__value">含各构建的安装包与说明</span>
-            <p><a class="link" href="https://github.com/MCL-001/MCL/releases">在 GitHub 查看</a></p>
-          </li>
-        </ul>
-        <div class="span-6 start-7">
+        <div class="span-6">
           <h3 class="panel-side-title">当前通道</h3>
           <div class="panel feat-panel feat-panel--tall" role="img" aria-label="预发布通道为 Beta_version7，latest 通道为正式版 1.0.01.00">
             <div class="mini-row"><b>Beta_version7</b><span>预发布</span></div>
             <div class="mini-row"><b>1.0.01.00</b><span>latest 正式版</span></div>
             <div class="mini-row"><b>1.0.00.00</b><span>首个正式版</span></div>
           </div>
+          <p class="ver-note">预发布版只进预发布通道，不占 latest 位；正式版发布后自动成为 latest。要回退或尝鲜，在右边抽屉里挑一个版本下载。</p>
+        </div>
+        <div class="span-6 start-7">
+          <h3 class="panel-side-title">所有版本</h3>
+          <ul class="rows rows--compact ver-drawer" id="verReleases" role="img" aria-label="所有版本清单，可上下滚动查看每个版本的下载与更新说明">
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version7</span>
+              <span class="rows__value">构建 277 · 2026-12-27 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version7/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version7">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version6</span>
+              <span class="rows__value">构建 276 · 2026-12-27 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version6/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version6">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version5</span>
+              <span class="rows__value">构建 275 · 2026-12-27 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version5/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version5">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version4</span>
+              <span class="rows__value">构建 274 · 2026-12-27 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version4/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version4">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version3</span>
+              <span class="rows__value">构建 273 · 2026-12-26 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version3/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version3">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version2</span>
+              <span class="rows__value">构建 272 · 2026-12-26 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version2/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version2">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.02.00 Beta_version1</span>
+              <span class="rows__value">构建 269 · 2026-12-25 · 预发布</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.02.00-Beta_version1/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.02.00-Beta_version1">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.01.00 正式版</span>
+              <span class="rows__value">构建 265 · 长期稳定版</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.01.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.01.00">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">1.0.00.00 正式版</span>
+              <span class="rows__value">首个正式版</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases/download/v1.0.00.00/MCL.exe">下载 exe</a>　<a class="link" href="https://github.com/MCL-001/MCL/releases/tag/v1.0.00.00">更新说明</a></p>
+            </li>
+            <li>
+              <span class="rows__name">更早的构建</span>
+              <span class="rows__value">在 GitHub 查看</span>
+              <p><a class="link" href="https://github.com/MCL-001/MCL/releases">所有 Release</a></p>
+            </li>
+          </ul>
         </div>
       </div>
     </div>
@@ -442,20 +484,23 @@
     .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
     .then(function (list) {
       if (!Array.isArray(list) || !list.length) return;
-      var list5 = list.slice(0, 5);
-      host.innerHTML = list5.map(function (rel) {
+      // 抽屉里放全部版本，不做条数截断；长了就在抽屉里滚
+      host.innerHTML = list.map(function (rel) {
+        var tag = rel.tag_name || '';
+        // 只取版本号本身：v1.0.02.00-Beta_version7 → 1.0.02.00 Beta_version7
+        // Release 的全名（MCL v…）太长，会把左列撑开、挤得右列没法右对齐
+        var relName = tag.replace(/^v/i, '').replace(/-Beta_?/i, ' Beta_');
+        if (!/beta/i.test(tag) && relName.indexOf('正式版') < 0) relName += ' 正式版';
         var assets = rel.assets || [];
         var pkg = assets.filter(function (a) { return /\.exe$/i.test(a.name); })[0];
-        var size = pkg ? (pkg.size / 1048576).toFixed(1) + ' MB' : '';
+        var size = pkg ? (pkg.size / 1048576).toFixed(1) + ' MB' : '无安装包';
         var date = (rel.published_at || rel.created_at || '').slice(0, 10);
-        var relName = rel.name || rel.tag_name;
-        var isBeta = /beta/i.test(rel.name || '') || /beta/i.test(rel.tag_name || '');
-        if (!isBeta && relName.indexOf('正式版') < 0) relName += ' 正式版';
         var dl = pkg ? '<a class="link" href="' + pkg.browser_download_url + '">下载 exe</a>' : '';
-        var desc = [rel.tag_name, size, date].filter(Boolean).join(' · ');
+        // 值列只放大小和日期；tag 已经在左边写过一次，不再重复
+        var desc = [size, date].filter(Boolean).join(' · ');
         return '<li><span class="rows__name">' + relName + '</span><span class="rows__value">' + desc + '</span>' +
           '<p>' + (dl ? dl + '　' : '') + '<a class="link" href="' + rel.html_url + '">更新说明</a></p></li>';
-      }).join('') + '<li><span class="rows__name">全部历史版本</span><span class="rows__value">在 GitHub 查看</span><p><a class="link" href="https://github.com/MCL-001/MCL/releases">所有 Release</a></p></li>';
+      }).join('') + '<li><span class="rows__name">更早的构建</span><span class="rows__value">在 GitHub 查看</span><p><a class="link" href="https://github.com/MCL-001/MCL/releases">所有 Release</a></p></li>';
     })
     .catch(function () { /* 保留静态清单 */ });
 })();
