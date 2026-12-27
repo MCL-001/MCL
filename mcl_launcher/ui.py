@@ -85,8 +85,8 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
-MCL_STAGE = "Beta_version3"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "273"
+MCL_STAGE = "Beta_version4"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "274"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
@@ -2945,27 +2945,27 @@ class MCLApp:
         # ---- 以前加载器：只给老版本用，没有统一版本查询接口，标出可用性 + 官方安装页
         tk.Label(oldbox, text="只给老版本用，官方没有统一的版本查询接口：下面标出你选的版本能不能用，"
                               "点右边「打开安装页」下载后把 jar 放进 mods。",
-                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=520,
-                 anchor="w").pack(fill="x", pady=(0, 4))
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=620,
+                 anchor="w").pack(fill="x", pady=(0, 6))
         self._legacy_rows = {}
         for _d in legacy.LEGACY_LOADERS:
             outer = tk.Frame(oldbox, bg=PANEL2)
-            outer.pack(fill="x", pady=2)
+            outer.pack(fill="x", pady=3)
             row = tk.Frame(outer, bg=PANEL2)
             row.pack(fill="x")
             ph = self._loader_icon_photo(_d["key"])
             if ph is not None:
-                tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(6, 0))
-            tk.Label(row, text=_d["name"], font=(FONT, 10), fg=FG, bg=PANEL2,
-                     width=18, anchor="w").pack(side="left", padx=(4, 4))
-            st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 9), fg=FG_DIM,
-                          bg=PANEL2, width=28, anchor="w")
+                tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(8, 0))
+            tk.Label(row, text=_d["name"], font=(FONT, 11), fg=FG, bg=PANEL2,
+                     width=20, anchor="w").pack(side="left", padx=(4, 4))
+            st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 10), fg=FG_DIM,
+                          bg=PANEL2, width=32, anchor="w")
             st.pack(side="left")
             tk.Button(row, text="打开安装页", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
-                      relief="flat", padx=8, pady=2,
-                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=6)
-            tk.Label(outer, text=_d["note"], font=(FONT, 8), fg=FG_DIM, bg=PANEL2,
-                     anchor="w").pack(fill="x", padx=(38, 6), pady=(0, 2))
+                      relief="flat", padx=10, pady=3,
+                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=8)
+            tk.Label(outer, text=_d["note"], font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
+                     anchor="w").pack(fill="x", padx=(44, 8), pady=(0, 4))
             self._legacy_rows[_d["key"]] = {"state": st}
         try:
             self.ver_var.trace_add("write", lambda *a: self._legacy_refresh())
