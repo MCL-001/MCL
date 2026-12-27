@@ -240,9 +240,35 @@ def lib_artifact(lib: dict) -> dict:
     return (lib.get("downloads") or {}).get("artifact") or {}
 
 
+def forge_universal_of(rel: str):
+    """net.minecraftforge:forge 的 maven 仓库里没有「无 classifier」的主 jar，本体只发
+    -universal。老版 Forge（1.7.10 / 1.12.2…）的 json 与安装器把它写成
+    net/minecraftforge/forge/<ver>/forge-<ver>.jar，按这个名字去下必然 404/403。
+    这里认出这种路径，返回版本号，交给 forge_universal_urls 换成真实地址。"""
+    rel = str(rel or "").replace("\\", "/")
+    m = re.match(r"^net/minecraftforge/forge/([^/]+)/forge-\1\.jar$", rel)
+    return m.group(1) if m else None
+
+
+def forge_universal_urls(rel: str):
+    """老版 Forge 本体 jar 的可用地址：官方 maven 优先，其次 files 域名，最后 BMCLAPI。"""
+    full = forge_universal_of(rel)
+    if not full:
+        return []
+    tail = f"net/minecraftforge/forge/{full}/forge-{full}-universal.jar"
+    return [
+        "https://maven.minecraftforge.net/" + tail,
+        "https://files.minecraftforge.net/maven/" + tail,
+        BMCL + "/maven/" + tail,
+    ]
+
+
 def lib_download_info(lib: dict):
     art = lib_artifact(lib)
     p = lib_path(lib)
+    uni = forge_universal_urls(p)
+    if uni:
+        return uni[0], art.get("sha1"), p
     if art.get("url"):
         return art.get("url"), art.get("sha1"), p
     if str(lib.get("name", "")).startswith("io.github.vyskoyenebo:neofabric-loader:"):
@@ -344,8 +370,12 @@ def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=No
     if not url:
         return None
     # 主站失败时回退 BMCLAPI 镜像(按路径拼)
+    rel_u = rel.replace("\\", "/")
     urls = [url]
-    urls.append(BMCL + "/libraries/" + rel.replace("\\", "/"))
+    for u in forge_universal_urls(rel_u):
+        if u not in urls:
+            urls.append(u)
+    urls.append(BMCL + "/libraries/" + rel_u)
     last = None
     for u in urls:
         try:
@@ -362,6 +392,11 @@ def ensure_library(lib: dict, progress=None, total_expected=None, done_offset=No
         except Exception as e:  # noqa: BLE001
             last = e
             log.warning("库下载失败 %s -> %s", u, e)
+    if forge_universal_of(rel_u):
+        raise RuntimeError(
+            "Forge 本体 jar 下载失败：%s\n"
+            "已依次尝试 maven.minecraftforge.net / files.minecraftforge.net / BMCLAPI，"
+            "最后一次错误：%s\n请检查网络后重试。" % (rel_u, last))
     raise last
 
 
@@ -909,8 +944,11 @@ def install_forge_legacy(java_exe: str, jar: Path, mcver: str, forge_ver: str,
         if (lib.get("name") or "").startswith("net.minecraftforge:forge:"):
             lib.pop("url", None)
             lib.pop("checksums", None)
-            lib["downloads"] = {"artifact": {"path": rel, "url": "", "sha1": sha1,
-                                            "size": size}}
+            # 本地文件名保持 forge-<ver>.jar（老安装器的写法），但把 url 记成真实可下的
+            # universal 地址，将来库被删/清空时还能自愈，不会再退到 libraries.minecraft.net
+            ru = forge_universal_urls(rel)
+            lib["downloads"] = {"artifact": {"path": rel, "url": (ru[0] if ru else ""),
+                                            "sha1": sha1, "size": size}}
     raw_id = vinfo.get("id") or f"{mcver}-forge{forge_ver}"
     vinfo["id"] = raw_id
     vinfo.setdefault("inheritsFrom", mcver)

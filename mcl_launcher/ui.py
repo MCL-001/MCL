@@ -85,9 +85,11 @@ def _is_hex_color(s: str) -> bool:
 
 FONT = "Microsoft YaHei UI"
 MCL_VERSION = "1.0.02.00"   # 对外版本号
-MCL_STAGE = "Beta_version6"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
-MCL_BUILD = "276"
+MCL_STAGE = "Beta_version7"  # 发布通道标签：正式版留空串 ""，测试版沿用历史写法 Beta_versionN
+MCL_BUILD = "277"
 MCL_TITLE = ("MCL %s %s" % (MCL_VERSION, MCL_STAGE)).strip()  # 窗口标题：版本号在前，通道标签在后
+NO_LOADER = "不选择加载器"   # 加载器下拉里表示「这个加载器不装」的占位项
+MANUAL_PICK = "手动安装步骤"  # 没有官方版本清单的老加载器：选中它 = 装原版 + 弹出官方步骤
 
 # 详情页结果缓存：同一个项目再打开就不重新拉（Key: (来源, 项目ID)）
 _DETAIL_CACHE = {}
@@ -2893,8 +2895,6 @@ class MCLApp:
         bottom.pack(side="bottom", fill="x", padx=14, pady=(4, 8))
         tk.Button(bottom, text="下载游戏", font=(FONT, 11), bg=ACCENT_DARK, fg="#ffffff", relief="flat",
                   padx=14, pady=6, command=self._loader_download_game).pack(side="left")
-        tk.Button(bottom, text="安装加载器", font=(FONT, 11), bg="#2f3641", fg="#ffffff", relief="flat",
-                  padx=14, pady=6, command=self._loader_install).pack(side="left", padx=10)
         self._loader_msg = tk.Label(f, text="", font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left",
                                     wraplength=920, anchor="w")
         self._loader_msg.pack(side="bottom", fill="x", padx=16, pady=(0, 8))
@@ -2942,11 +2942,11 @@ class MCLApp:
                 tk.Label(outer, text="⚠ 警告此加载器为测试版，请勿加载 Fabric 模组",
                          font=(FONT, 9), fg=WARN, bg=PANEL2, anchor="w").pack(
                     fill="x", padx=(44, 8), pady=(0, 4))
-        # ---- 以前加载器：老版本专用；有版本清单的（Ornithe / Rift / Nil）给下拉选择
+        # ---- 以前加载器：老版本专用；和「现在加载器」一样只用下拉选版本
         tk.Label(oldbox, text="只给老版本用。选好游戏版本后，下面会标出这个加载器能不能用，"
-                              "并从官方接口取它自己的版本列表：能一键装的（Ornithe、NilLoader）"
-                              "点右侧「安装」即可；只有手动装法的（Babric、Rift、ModLoader）"
-                              "点了会给出官方步骤。",
+                              "并从官方接口取它自己的版本列表。想装哪个就在下拉里选版本，"
+                              "再点左下角「下载游戏」，会连原版一起装好；"
+                              "不选就保持「不选择加载器」。",
                  font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=620,
                  anchor="w").pack(fill="x", pady=(0, 6))
         self._legacy_rows = {}
@@ -2965,11 +2965,9 @@ class MCLApp:
             st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 10), fg=FG_DIM,
                           bg=PANEL2, width=20, anchor="w")
             st.pack(side="left")
-            cb = ttk.Combobox(row, font=(FONT, 10), width=20, state="disabled")
+            cb = ttk.Combobox(row, font=(FONT, 10), width=26, state="disabled")
             cb.pack(side="left", padx=6)
-            tk.Button(row, text="安装", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
-                      relief="flat", padx=10, pady=3,
-                      command=lambda dd=_d: self._legacy_install(dd)).pack(side="left", padx=8)
+            cb.bind("<<ComboboxSelected>>", lambda e, dd=_d: self._legacy_picked(dd))
             tk.Label(outer, text=_d["note"], font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
                      anchor="w").pack(fill="x", padx=(44, 8), pady=(0, 4))
             self._legacy_rows[_d["key"]] = {"state": st, "cb": cb, "vers": []}
@@ -3117,8 +3115,8 @@ class MCLApp:
             if not mcver or not legacy.matches(d, mcver):
                 r["vers"] = []
                 try:
-                    cb.configure(values=[], state="disabled")
-                    cb.set("")
+                    cb.configure(values=[NO_LOADER], state="readonly")
+                    cb.set(NO_LOADER)
                 except Exception:  # noqa: BLE001
                     pass
                 continue
@@ -3130,7 +3128,7 @@ class MCLApp:
                 continue
             r["vers"] = []
             try:
-                cb.configure(values=[], state="disabled")
+                cb.configure(values=[NO_LOADER], state="readonly")
                 cb.set("查询中…")
             except Exception:  # noqa: BLE001
                 pass
@@ -3170,22 +3168,68 @@ class MCLApp:
         st, val = result if isinstance(result, tuple) and len(result) == 2 else ("ok", result)
         vers = [str(v) for v in list(val or [])] if st == "ok" else []
         if not vers:
-            # 没有官方版本清单的（Babric / ModLoader）：下拉只放一条占位，装法看「安装」里的说明
+            # 没有官方版本清单的（Babric / Rift 限流时 / ModLoader）：给出「手动安装步骤」
+            # 这一条，选中后点「下载游戏」会把原版装好并把官方步骤弹出来
             r["vers"] = []
-            tip = d.get("support") if d.get("install") != "auto" else "取不到版本列表"
+            vals = [NO_LOADER]
+            if d.get("install") != "auto":
+                vals.append(MANUAL_PICK)
             try:
-                cb.configure(values=[str(tip)], state="disabled")
-                cb.set(str(tip)[:22])
+                cb.configure(values=vals, state="readonly")
+                cb.set(NO_LOADER)
             except Exception:  # noqa: BLE001
                 pass
             return
         r["vers"] = vers
         try:
-            cb.configure(values=vers, state="readonly")
             old = cb.get()
-            cb.set(old if old in vers else vers[0])
+            cb.configure(values=[NO_LOADER] + vers, state="readonly")
+            # 和「现在加载器」一致：默认不选，只有玩家自己挑中才算要装
+            cb.set(old if old in vers else NO_LOADER)
         except Exception:  # noqa: BLE001
             pass
+
+    def _legacy_picked(self, d):
+        """以前加载器的下拉被改动时的提示：选了就说明点「下载游戏」会连它一起装。"""
+        cb = ((getattr(self, "_legacy_rows", None) or {}).get(d["key"]) or {}).get("cb")
+        try:
+            raw = str(cb.get() or "").strip() if cb is not None else ""
+        except Exception:  # noqa: BLE001
+            raw = ""
+        if raw == MANUAL_PICK:
+            self._loader_msg.configure(
+                text=f"已选 {d['name']}：点「下载游戏」会装好原版，再给出官方安装步骤"
+                     f"（这个加载器没有可自动化的安装接口）。")
+            return
+        ver = self._legacy_pick_version(d["key"])
+        if not ver:
+            self._loader_msg.configure(text="已设为不安装这个加载器。")
+            return
+        if d.get("install") == "auto":
+            self._loader_msg.configure(
+                text=f"已选 {d['name']} {ver}：点左下角「下载游戏」会连原版一起装好。")
+        else:
+            self._loader_msg.configure(
+                text=f"已选 {d['name']} {ver}：点「下载游戏」会装好原版，再给出官方安装步骤"
+                     f"（这个加载器没有可自动化的安装接口）。")
+
+    def _legacy_selected(self):
+        """返回 [(key, 版本)]：以前加载器里玩家真正选了版本的行（手动步骤记为 MANUAL_PICK）。"""
+        out = []
+        for k, r in (getattr(self, "_legacy_rows", None) or {}).items():
+            cb = r.get("cb")
+            if cb is None:
+                continue
+            try:
+                raw = str(cb.get() or "").strip()
+            except Exception:  # noqa: BLE001
+                raw = ""
+            if raw == MANUAL_PICK:
+                out.append((k, MANUAL_PICK))
+                continue
+            if raw and raw in (r.get("vers") or []):
+                out.append((k, raw))
+        return out
 
     def _legacy_pick_version(self, key, mcver=None):
         r = (getattr(self, "_legacy_rows", None) or {}).get(key) or {}
@@ -3231,7 +3275,7 @@ class MCLApp:
                                parent=self._visible_parent()):
             self._legacy_open(d, url)
 
-    def _legacy_install_worker(self, d, mcver, pd):
+    def _legacy_install_worker(self, d, mcver, pd, ver=None):
         vdir = paths.versions_dir()
         entry = self._find_entry(mcver)
         if not entry:
@@ -3240,7 +3284,7 @@ class MCLApp:
         if not install.local_version_path(mcver).exists():
             pd.set_text("正在下载游戏本体…")
             install.ensure_version(vj, lambda m, dd, t: (pd.set_text(m), pd.set(dd, t)))
-        ver = self._legacy_pick_version(d["key"])
+        ver = ver or self._legacy_pick_version(d["key"])
         prog = lambda dd, t: pd.set(dd, t)  # noqa: E731
         if d["key"] == "ornithe":
             pd.set_text("正在安装 Ornithe…")
@@ -3505,16 +3549,25 @@ class MCLApp:
         if not mcver:
             messagebox.showinfo("提示", "请先输入游戏版本", parent=self._visible_parent())
             return
-        # 已选中加载器：下载游戏本体 + 一并安装加载器（一步完成，同一进度窗）
-        picked = []
-        for k, r in self._loader_rows.items():
-            v = r["cb"].get() if r["vers"] else ""
-            if v and v != "不选择加载器" and not v.endswith("不兼容"):
-                picked.append((k, v))
+        # 选了加载器（现在 / 以前都算）：下载游戏本体 + 一并安装加载器，同一个进度窗
+        picked = self._loader_selection_all()
         if picked:
             self._loader_install()
         else:
             self.download_version(mcver)
+
+    def _legacy_keys(self):
+        return {d["key"] for d in legacy.LEGACY_LOADERS}
+
+    def _loader_selection_all(self):
+        """现在加载器 + 以前加载器里玩家真正选了版本的项：[(key, 版本)]。"""
+        picked = []
+        for k, r in self._loader_rows.items():
+            v = r["cb"].get() if r["vers"] else ""
+            if v and v != NO_LOADER and not v.endswith("不兼容"):
+                picked.append((k, v))
+        picked.extend(self._legacy_selected())
+        return picked
 
     def _pick_loader_java(self, mcver):
         from . import java as javamod
@@ -3539,21 +3592,23 @@ class MCLApp:
         if not mcver:
             messagebox.showinfo("提示", "请先输入游戏版本", parent=self._visible_parent())
             return
-        picked = []
-        for k, r in self._loader_rows.items():
-            v = r["cb"].get() if r["vers"] else ""
-            if v and v != "不选择加载器" and not v.endswith("不兼容"):
-                picked.append((k, v))
+        picked = self._loader_selection_all()
+        legacy_keys = self._legacy_keys()
+        olds = [p for p in picked if p[0] in legacy_keys]
+        nows = [p for p in picked if p[0] not in legacy_keys]
         if not picked:
-            if getattr(self, "_loader_era", "now") == "old":
-                messagebox.showinfo(
-                    "提示",
-                    "「以前加载器」要按行装：点对应行右边的「安装」。\n"
-                    "Ornithe、NilLoader 能一键装（先在上面选好它自己的版本）；"
-                    "Babric、Rift、ModLoader 只有官方手动装法，点了会给步骤。",
-                    parent=self._visible_parent())
-                return
-            messagebox.showinfo("提示", "请先把某个加载器的版本下拉从「不选择加载器」改成要装的版本", parent=self._visible_parent())
+            messagebox.showinfo("提示", "请先把某个加载器的版本下拉从「不选择加载器」改成要装的版本",
+                                parent=self._visible_parent())
+            return
+        if olds and nows:
+            messagebox.showinfo(
+                "提示", "「以前加载器」不能和现在加载器同时装，请只留一个再下载。",
+                parent=self._visible_parent())
+            return
+        if len(olds) > 1:
+            messagebox.showinfo(
+                "提示", "以前加载器一次只能装一个，请把其余的改回「不选择加载器」。",
+                parent=self._visible_parent())
             return
         # 两两兼容检查：不兼容的组合不允许一起装
         for i in range(len(picked)):
@@ -3564,7 +3619,7 @@ class MCLApp:
                         f"{self._loader_labels[picked[i][0]]} 与 {self._loader_labels[picked[j][0]]} 不兼容，不能同时安装",
                         parent=self._visible_parent())
                     return
-        title = "安装加载器 " + " + ".join(v for _, v in picked)
+        title = "下载游戏 + 安装 " + " + ".join(v for _, v in picked)
         pd = ProgressDialog(self._visible_parent(), title, "准备中…")
         q = run_async(lambda: self._loader_install_multi(picked, mcver, pd),
                       on_done=lambda r: self._loader_install_done(pd, r),
@@ -3581,13 +3636,38 @@ class MCLApp:
         # Forge/NeoForge 的版本虽然自带库，但仍要原版的 client jar 与资源文件，
         # 所以任何加载器都先确保原版就绪（已存在会按 sha1 跳过，不会重复下载）
         base_needed = True
+        legacy_keys = self._legacy_keys()
         for sel, ver in picked:
-            msgs.append(self._install_one(sel, ver, mcver, pd, first=first,
-                                          base_needed=base_needed, multi=multi))
+            if sel in legacy_keys:
+                msgs.append(self._install_legacy_one(sel, ver, mcver, pd, first=first,
+                                                     base_needed=base_needed))
+            else:
+                msgs.append(self._install_one(sel, ver, mcver, pd, first=first,
+                                              base_needed=base_needed, multi=multi))
             first = False
         after = {p.name for p in vdir.iterdir() if p.is_dir()}
         vids = [n for n in sorted(after - before) if n != mcver]
         return {"msg": "，".join(msgs) + f"（{mcver}）", "vids": vids}
+
+    def _install_legacy_one(self, key, ver, mcver, pd, first=True, base_needed=True):
+        """以前加载器：能一键装的直接装；只有手动装法的先备好原版，再把步骤弹出来。"""
+        d = legacy.BY_KEY.get(key)
+        if not d:
+            raise RuntimeError(f"未知的加载器 {key}")
+        if d.get("install") == "auto":
+            r = self._legacy_install_worker(d, mcver, pd, ver=ver)
+            return r["msg"]
+        if first and base_needed:
+            entry = self._find_entry(mcver)
+            if not entry:
+                raise RuntimeError(f"版本清单里找不到 {mcver}")
+            vj = self._version_json_typed(entry)
+            if not install.local_version_path(mcver).exists():
+                pd.set_text("正在下载游戏本体…")
+                install.ensure_version(vj, lambda m, dd, t: (pd.set_text(m), pd.set(dd, t)))
+        # 工作线程里不开对话框，回到主线程再弹官方步骤
+        self.root.after(500, lambda: self._legacy_manual(d, mcver))
+        return f"{d['name']} 需要按官方步骤安装（步骤已在弹窗里给出）"
 
     def _install_one(self, sel, ver, mcver, pd, first=True, base_needed=True, multi=False):
         import subprocess
