@@ -5,9 +5,8 @@ name: Backfill EXE
 # 每个条目都可以指定源码 ref：默认用同名 tag，用 main 表示用当前最新源码打包。
 
 on:
-  push:
-    paths:
-      - "backfill.json"
+  # 只留手动触发：以前「推送 backfill.json 就跑」会在推 tag 时被连带触发，
+  # 用 main（最新源码）去覆盖老 tag 的资产，把历史版本的 exe 换成新构建。
   workflow_dispatch:
 
 permissions:
