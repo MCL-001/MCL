@@ -2900,12 +2900,13 @@ class MCLApp:
         self._loader_msg.pack(side="bottom", fill="x", padx=16, pady=(0, 8))
         holder = tk.Frame(f, bg=BG)
         holder.pack(fill="both", expand=True, padx=14, pady=4)
-        box = tk.Frame(holder, bg=BG)
-        box.place(x=0, y=0, relwidth=1, relheight=1)
-        self._loader_box_now = box
-        oldbox = tk.Frame(holder, bg=BG)
-        oldbox.place(x=0, y=0, relwidth=1, relheight=1)
-        self._loader_box_old = oldbox
+        # 两组都用带竖向滚动条的画布：窗口小的时候能滚，不会被裁掉
+        nowframe, box, self._loader_now_canvas = self._make_scroll_area(holder)
+        nowframe.place(x=0, y=0, relwidth=1, relheight=1)
+        self._loader_box_now = nowframe
+        oldframe, oldbox, self._loader_old_canvas = self._make_scroll_area(holder)
+        oldframe.place(x=0, y=0, relwidth=1, relheight=1)
+        self._loader_box_old = oldframe
         self._loader_rows = {}
         self._loader_photos = {}
         loader_names = [("fabric", "Fabric"), ("forge", "Forge"), ("neoforge", "NeoForge"),
@@ -2942,39 +2943,93 @@ class MCLApp:
                          font=(FONT, 9), fg=WARN, bg=PANEL2, anchor="w").pack(
                     fill="x", padx=(44, 8), pady=(0, 4))
         # ---- 以前加载器：只给老版本用，没有统一版本查询接口，标出可用性 + 官方安装页
-        tk.Label(oldbox, text="这些加载器只给老版本用，官方没有统一的版本查询接口："
-                              "下面标出你选的游戏版本能不能用，点右边「打开安装页」去下载，"
-                              "jar 放进 mods 文件夹即可（部分需要改 jar，见各自说明）。",
-                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=900,
-                 anchor="w").pack(fill="x", pady=(0, 6))
+        tk.Label(oldbox, text="只给老版本用，官方没有统一的版本查询接口：下面标出你选的版本能不能用，"
+                              "点右边「打开安装页」下载后把 jar 放进 mods。",
+                 font=(FONT, 9), fg=FG_DIM, bg=BG, justify="left", wraplength=520,
+                 anchor="w").pack(fill="x", pady=(0, 4))
         self._legacy_rows = {}
         for _d in legacy.LEGACY_LOADERS:
             outer = tk.Frame(oldbox, bg=PANEL2)
-            outer.pack(fill="x", pady=3)
+            outer.pack(fill="x", pady=2)
             row = tk.Frame(outer, bg=PANEL2)
             row.pack(fill="x")
             ph = self._loader_icon_photo(_d["key"])
             if ph is not None:
-                tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(8, 0))
-            tk.Label(row, text=_d["name"], font=(FONT, 11), fg=FG, bg=PANEL2,
-                     width=20, anchor="w").pack(side="left", padx=(4, 4))
-            st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 10), fg=FG_DIM,
-                          bg=PANEL2, width=32, anchor="w")
+                tk.Label(row, image=ph, bg=PANEL2).pack(side="left", padx=(6, 0))
+            tk.Label(row, text=_d["name"], font=(FONT, 10), fg=FG, bg=PANEL2,
+                     width=18, anchor="w").pack(side="left", padx=(4, 4))
+            st = tk.Label(row, text=f"支持 {_d['support']}", font=(FONT, 9), fg=FG_DIM,
+                          bg=PANEL2, width=28, anchor="w")
             st.pack(side="left")
             tk.Button(row, text="打开安装页", font=(FONT, 9), bg="#2f3641", fg="#ffffff",
-                      relief="flat", padx=10, pady=3,
-                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=8)
-            tk.Label(outer, text=_d["note"], font=(FONT, 9), fg=FG_DIM, bg=PANEL2,
-                     anchor="w").pack(fill="x", padx=(44, 8), pady=(0, 4))
+                      relief="flat", padx=8, pady=2,
+                      command=lambda dd=_d: self._legacy_open(dd)).pack(side="left", padx=6)
+            tk.Label(outer, text=_d["note"], font=(FONT, 8), fg=FG_DIM, bg=PANEL2,
+                     anchor="w").pack(fill="x", padx=(38, 6), pady=(0, 2))
             self._legacy_rows[_d["key"]] = {"state": st}
         try:
             self.ver_var.trace_add("write", lambda *a: self._legacy_refresh())
         except Exception:  # noqa: BLE001
             pass
+        self._bind_inner_wheel(box)
+        self._bind_inner_wheel(oldbox)
         self._loader_switch_era("now")
         self._legacy_refresh()
         self.root.after(150, self._loader_fill_latest)
         self.root.after(600, self._migrate_version_names)
+
+    def _make_scroll_area(self, parent):
+        """带竖向滚动条的容器：内容超高时能滚，窗口再小也不会把行裁掉。
+        返回 (外层Frame, 内层Frame, Canvas)，外层用 place 叠放。"""
+        outer = tk.Frame(parent, bg=BG)
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0, bd=0, takefocus=0)
+        bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        inner = tk.Frame(canvas, bg=BG)
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+
+        def _sync(_e=None):
+            try:
+                canvas.configure(scrollregion=canvas.bbox("all"))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def _fit(e):
+            try:
+                canvas.itemconfigure(win, width=e.width)
+            except Exception:  # noqa: BLE001
+                pass
+            _sync()
+
+        inner.bind("<Configure>", _sync)
+        canvas.bind("<Configure>", _fit)
+        return outer, inner, canvas
+
+    def _bind_inner_wheel(self, inner):
+        """把鼠标滚轮绑到内容区里的每一个控件上（不用 bind_all，免得和版本列表抢）。"""
+        canvas = inner.master
+        if not isinstance(canvas, tk.Canvas):
+            return
+
+        def _wheel(e):
+            try:
+                step = int(-1 * (e.delta / 120))
+                canvas.yview_scroll(step if step else (-1 if e.delta > 0 else 1), "units")
+            except Exception:  # noqa: BLE001
+                return "break"
+            return "break"
+
+        def walk(w):
+            try:
+                w.bind("<MouseWheel>", _wheel, add="+")
+            except Exception:  # noqa: BLE001
+                pass
+            for c in w.winfo_children():
+                walk(c)
+
+        walk(inner)
 
     def _loader_switch_era(self, key):
         """在「现在加载器」和「以前加载器」之间切换，默认停在现在加载器。"""
