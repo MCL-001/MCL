@@ -71,10 +71,13 @@
   .mini-panel .mini-row span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
   .mini-panel .mini-title { font-size: 13px; color: var(--muted); }
   .panel-side-title { margin: 0 0 var(--s-4); font: 560 18px/26px var(--font-text); letter-spacing: -0.012em; color: var(--ink); }
-  .rows--compact > li { padding-block: var(--s-3); }
+  /* 历史版本每条留出呼吸感：内边距放宽，名称行与下面的链接行也分开一点 */
+  .rows--compact > li { padding-block: 20px; row-gap: 10px; }
+  .rows--compact > li > p { margin-top: 2px; }
   .code-tag { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.04em; color: var(--accent); }
   @media (max-width: 639px) {
     .nav__toggle { margin-left: auto; }
+    .rows--compact > li { padding-block: 16px; row-gap: 8px; }
   }
 </style>
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
